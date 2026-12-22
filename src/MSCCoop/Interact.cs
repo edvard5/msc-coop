@@ -24,6 +24,15 @@ namespace MSCCoop
         readonly HashSet<PlayMakerFSM> seen = new HashSet<PlayMakerFSM>();
         readonly HashSet<PlayMakerFSM> replaying = new HashSet<PlayMakerFSM>();
         float nextScan = -1f;
+        // NPCs, jobs, fires and the radio run on their own on every machine; the host's version wins: every state they
+        // enter on the host is forced on the others
+        static readonly HashSet<string> HostRoots = new HashSet<string> { "JOBS", "COPS", "KILJUGUY", "RADIO", "Radio", "PERAJARVI", "STRAWBERRYFIELD", "ChurchGrandma" };
+        readonly Dictionary<int, PlayMakerFSM> hostFsms = new Dictionary<int, PlayMakerFSM>();
+        readonly Dictionary<PlayMakerFSM, HashSet<string>> pressStates = new Dictionary<PlayMakerFSM, HashSet<string>>(); // reached by a click: anyone may send
+        readonly Dictionary<PlayMakerFSM, int> sendCount = new Dictionary<PlayMakerFSM, int>();
+        readonly Dictionary<PlayMakerFSM, float> mutedUntil = new Dictionary<PlayMakerFSM, float>();
+        float countWindow;
+        int hostStates;
         int hookedStates;
         GameObject playerRoot;
 
@@ -31,11 +40,13 @@ namespace MSCCoop
         {
             core = Core.I;
             core.net.On(Msg.Interact, OnInteract);
+            core.net.On(Msg.HostState, OnHostState);
         }
 
         public void OnScene(bool inGame)
         {
             fsms.Clear(); seen.Clear(); replaying.Clear(); hookedStates = 0;
+            hostFsms.Clear(); sendCount.Clear(); mutedUntil.Clear(); hostStates = 0;
             nextScan = inGame ? Time.realtimeSinceStartup + 8f : -1f;
         }
 
@@ -57,15 +68,98 @@ namespace MSCCoop
                 var root = fsm.transform.root;
                 if (SkipRoots.Contains(root.name) || root.name.StartsWith("MSCCoop")) continue;
                 if (Ids.KeyOf(fsm.transform).Contains("/COMPUTER/SYSTEM/")) continue; // the games on the home computer: keyboard input of whoever sits there
-                try { if (Hook(fsm)) newFsms++; } catch (Exception e) { Log.Info("interact " + fsm.name + "/" + fsm.FsmName + ": " + e.Message); }
+                try
+                {
+                    if (IsHostMirrored(fsm)) HookHost(fsm);
+                    else if (Hook(fsm)) newFsms++;
+                }
+                catch (Exception e) { Log.Info("interact " + fsm.name + "/" + fsm.FsmName + ": " + e.Message); }
             }
+            if (hostStates > 0 && hostFsms.Count > 0 && newFsms >= 0) { }
+            if (hookedStates > before) Log.Info("host-run objects: " + hostFsms.Count + " (" + hostStates + " states)");
             if (hookedStates > before) Log.Info("interactions: +" + newFsms + " objects, " + (hookedStates - before) + " states (total " + fsms.Count + " objects, " + hookedStates + " states)");
+        }
+
+        // the ignition key is held, not clicked, and the starter follows it: mirror all of their states
+        static bool IsKeyLike(PlayMakerFSM fsm)
+        {
+            return fsm.gameObject.name.StartsWith("Ignition") || fsm.FsmName == "Starter" || fsm.gameObject.name == "Starter";
+        }
+
+        bool IsHostMirrored(PlayMakerFSM fsm)
+        {
+            var root = fsm.transform.root.name;
+            if (HostRoots.Contains(root)) return true;
+            if (fsm.FsmName.Contains("Fire") || fsm.gameObject.name.Contains("Fire")) return true; // fireplaces, grills, garbage barrel, house fire
+            return false;
+        }
+
+        void HookHost(PlayMakerFSM fsm)
+        {
+            fsm.Fsm.InitData();
+            var states = fsm.FsmStates.Select(s => s.Name).Where(n => !IsHoverState(n) && !TouchesPlayer(fsm, n)).ToList();
+            if (states.Count == 0) return;
+            int id = Ids.Of(fsm.transform, "host:" + fsm.FsmName);
+            if (hostFsms.ContainsKey(id)) return;
+            hostFsms[id] = fsm;
+            pressStates[fsm] = InputTargets(fsm);
+            foreach (var st in states)
+            {
+                string state = st;
+                FsmUtil.AddGlobalTransition(fsm, FsmUtil.AddEvent(fsm, "MSCCOOP_H_" + state), state);
+                FsmUtil.Insert(fsm, state, () => HostEntered(id, fsm, state), 0);
+                hostStates++; hookedStates++;
+            }
+        }
+
+        void HostEntered(int id, PlayMakerFSM fsm, string state)
+        {
+            if (replaying.Remove(fsm) || !core.net.InLobby) return;
+            HashSet<string> press;
+            if (!core.net.IsHost && !(pressStates.TryGetValue(fsm, out press) && press.Contains(state))) return; // only the host runs these, except what a player clicks
+            // FSMs that loop every frame would flood the network: mute them for a while
+            float now = Time.realtimeSinceStartup;
+            if (now > countWindow) { countWindow = now + 2f; sendCount.Clear(); }
+            float until; if (mutedUntil.TryGetValue(fsm, out until) && now < until) return;
+            int c; sendCount.TryGetValue(fsm, out c); sendCount[fsm] = ++c;
+            if (c > 10) { mutedUntil[fsm] = now + 30f; if (Dev.Enabled) Log.Info("muted busy " + fsm.gameObject.name + "/" + fsm.FsmName); return; }
+            var w = core.net.Writer(Msg.HostState); w.Write(id); w.Write(state); core.net.SendAll(w, true);
+        }
+
+        void OnHostState(Member m, BinaryReader r)
+        {
+            int id = r.ReadInt32(); string state = r.ReadString();
+            PlayMakerFSM fsm;
+            if (!hostFsms.TryGetValue(id, out fsm) || fsm == null) return;
+            HashSet<string> press;
+            if (!m.IsHost && !(pressStates.TryGetValue(fsm, out press) && press.Contains(state))) return;
+            if (fsm.ActiveStateName == state) return;
+            replaying.Add(fsm);
+            if (!fsm.enabled) fsm.enabled = true;
+            FsmUtil.Fire(fsm, "MSCCOOP_H_" + state);
+        }
+
+        HashSet<string> InputTargets(PlayMakerFSM fsm)
+        {
+            var targets = new HashSet<string>();
+            foreach (var st in fsm.FsmStates)
+            {
+                var inputEvents = new HashSet<string>();
+                foreach (var a in st.Actions)
+                    if (a != null && IsInput(a))
+                        foreach (var ev in PressEvents(a)) inputEvents.Add(ev);
+                if (inputEvents.Count == 0) continue;
+                foreach (var tr in st.Transitions)
+                    if (tr.FsmEvent != null && inputEvents.Contains(tr.FsmEvent.Name) && !string.IsNullOrEmpty(tr.ToState)) targets.Add(tr.ToState);
+            }
+            return targets;
         }
 
         bool Hook(PlayMakerFSM fsm)
         {
             fsm.Fsm.InitData();
             var targets = new HashSet<string>();
+            if (IsKeyLike(fsm)) foreach (var st in fsm.FsmStates) targets.Add(st.Name);
             foreach (var st in fsm.FsmStates)
             {
                 var inputEvents = new HashSet<string>();

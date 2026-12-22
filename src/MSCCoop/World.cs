@@ -14,6 +14,7 @@ namespace MSCCoop
         FsmEvent setCloud;
         float nextSend, nextFind;
         int lastCloud = int.MinValue, lastType = int.MinValue;
+        int lastClock = -1; bool syncing;
 
         FsmFloat money; float lastMoney = float.NaN;
 
@@ -21,6 +22,17 @@ namespace MSCCoop
         {
             core = Core.I;
             core.net.On(Msg.WorldState, OnState);
+            // a joining player slept: the host adopts their clock, everyone follows
+            core.net.On(Msg.TimeSkip, (m, r) =>
+            {
+                int d = r.ReadInt32(), h = r.ReadInt32(); float min = r.ReadSingle();
+                if (!core.net.IsHost || !Find()) return;
+                if (day != null) day.Value = d;
+                hour.Value = h; minutes.Value = min; syncing = true;
+                sun.SendEvent("WAKEUP");
+                Log.Info(m.Name + " slept: time now day " + d + " " + h + ":" + ((int)min).ToString("00"));
+                nextSend = 0f;
+            });
             // money is shared: every change goes out as the new amount (buying the same thing twice in sync stays consistent)
             core.net.On(Msg.Money, (m, r) =>
             {
@@ -68,7 +80,8 @@ namespace MSCCoop
 
         void Update()
         {
-            if (core == null || !core.InGame || !core.net.InLobby || !core.net.IsHost) return;
+            if (core == null || !core.InGame || !core.net.InLobby) return;
+            if (!core.net.IsHost) { WatchSleep(); return; }
             if (Time.realtimeSinceStartup < nextSend || !Find()) return;
             nextSend = Time.realtimeSinceStartup + 5f;
             try
@@ -80,6 +93,22 @@ namespace MSCCoop
                 core.net.SendAll(w, true);
             }
             catch (Exception e) { Log.Error("World.send", e); }
+        }
+
+        // our clock jumping forward by more than an hour on its own = we slept
+        void WatchSleep()
+        {
+            if (!Find()) return;
+            int clock = (day != null ? day.Value : 0) * 1440 + hour.Value * 60 + (int)minutes.Value;
+            if (lastClock >= 0 && !syncing && clock - lastClock > 60)
+            {
+                var w = core.net.Writer(Msg.TimeSkip);
+                w.Write(day != null ? day.Value : 0); w.Write(hour.Value); w.Write(minutes.Value);
+                core.net.SendAll(w, true);
+                Log.Info("slept: asking the host to move the time to " + hour.Value + ":" + ((int)minutes.Value).ToString("00"));
+            }
+            syncing = false;
+            lastClock = clock;
         }
 
         void OnState(Member m, BinaryReader r)
@@ -99,7 +128,7 @@ namespace MSCCoop
                     // a big jump (the host slept): let the sun FSM re-read the clock, as it does after sleeping
                     if (day != null) day.Value = d;
                     hour.Value = h; minutes.Value = min;
-                    sun.SendEvent("WAKEUP");
+                    sun.SendEvent("WAKEUP"); syncing = true;
                     Log.Info("time jumped to the host's: day " + d + " " + h + ":" + ((int)min).ToString("00"));
                 }
                 else if (diff > 1 && hour.Value == h)

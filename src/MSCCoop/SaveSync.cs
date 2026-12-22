@@ -30,7 +30,7 @@ namespace MSCCoop
         public SaveSync(Core core)
         {
             this.core = core;
-            core.net.On(Msg.SaveRequest, (m, r) => { if (core.net.IsHost) Send(m); });
+            core.net.On(Msg.SaveRequest, (m, r) => { if (core.net.IsHost) core.StartCoroutine(SaveThenSend(m)); });
             core.net.On(Msg.SaveChunk, OnChunk);
         }
 
@@ -114,6 +114,27 @@ namespace MSCCoop
         }
 
         // ---------------- host ----------------
+        // in the game: save first (the same SAVEGAME event the game uses), so the joiner gets the world as it is now.
+        // The previous save is kept in MSCCoop_host_save_before_join in case anything goes wrong.
+        System.Collections.IEnumerator SaveThenSend(Member to)
+        {
+            if (core.InGame)
+            {
+                try
+                {
+                    var bak = Path.Combine(Dir, "MSCCoop_host_save_before_join");
+                    Directory.CreateDirectory(bak);
+                    foreach (var f in Files) { var p = Path.Combine(Dir, f); if (File.Exists(p)) File.Copy(p, Path.Combine(bak, f), true); }
+                    PlayMakerFSM.BroadcastEvent("SAVEGAME");
+                    Log.Info("saved the game before sending it to " + to.Name);
+                    core.Chat("* saving the game for " + to.Name + "...");
+                }
+                catch (Exception e) { Log.Error("save before join", e); }
+                yield return new WaitForSeconds(3f);
+            }
+            Send(to);
+        }
+
         void Send(Member to)
         {
             var present = new List<string>();
@@ -131,7 +152,7 @@ namespace MSCCoop
                 }
             }
             Log.Info("sending save to " + to.Name + ": " + string.Join(", ", present.ToArray()));
-            core.Chat("* sending your save to " + to.Name + (core.InGame ? " (your last saved game; sleep to save first)" : ""));
+            core.Chat("* sending your save to " + to.Name);
         }
 
         public void Update()

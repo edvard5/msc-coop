@@ -66,7 +66,7 @@ namespace MSCCoop
             var tr = first != null ? first.Transitions.FirstOrDefault(t => t.EventName.Contains("ASSEMBL")) : null;
             var states = fsm.FsmStates.Where(s => s.Name.ToLower().Contains("assemble")).Select(s => s.Name).ToList();
             string target = tr != null ? tr.ToState : states.FirstOrDefault();
-            if (target == null || fsm.FsmVariables.FindFsmGameObject("Part") == null) return false;
+            if (target == null) return false; // wiring mounts have no "Part": they attach their own wire (part id 0)
             if (!states.Contains(target)) states.Add(target);
             int id = Ids.Of(fsm.transform, fsm.FsmName);
             if (assemblers.ContainsKey(id)) return false;
@@ -150,10 +150,11 @@ namespace MSCCoop
             if (!assemblers.TryGetValue(id, out fsm) || fsm == null) { Log.Info("attach from " + m.Name + ": unknown mount point " + id); return; }
             GameObject part = partId != 0 ? Ids.Find(partId) : null;
             if (partId != 0 && part == null) { Log.Info("attach from " + m.Name + ": unknown part " + partId + " for " + fsm.transform.name); return; }
-            if (part != null)
+            var partVar = fsm.FsmVariables.FindFsmGameObject("Part");
+            if (part != null && partVar != null)
             {
                 core.items.Release(part); // stop playing back its movement: the FSM takes it from here
-                fsm.FsmVariables.FindFsmGameObject("Part").Value = part;
+                partVar.Value = part;
             }
             replaying.Add(fsm);
             if (!fsm.enabled) fsm.enabled = true;
