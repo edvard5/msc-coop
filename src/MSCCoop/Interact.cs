@@ -91,6 +91,7 @@ namespace MSCCoop
             var root = fsm.transform.root.name;
             if (HostRoots.Contains(root)) return true;
             if (fsm.FsmName.Contains("Fire") || fsm.gameObject.name.Contains("Fire")) return true; // fireplaces, grills, garbage barrel, house fire
+            if (Ids.KeyOf(fsm.transform).Contains("/Telephone")) return true; // incoming calls are random on each machine: the host's ring
             return false;
         }
 

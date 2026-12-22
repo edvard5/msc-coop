@@ -41,7 +41,7 @@ again and puts back any `doorstop_config.ini` another mod had.
   everyone's game (the game's own assembly, removal and bolt FSMs are driven through the same steps).
 - Ignition keys and starters.
 - NPCs, jobs, fires and the radio (grandma, police, strawberry field, house jobs, fireplaces, grills, garbage barrel,
-  house fire, radio stations) run as on the host: every state they enter on the host is forced on the others;
+  house fire, radio stations, the home telephone's calls) run as on the host: every state they enter on the host is forced on the others;
   what a joining player clicks on them still goes through.
 - Pedestrians and traffic (highway cars, police, bus, NPC cars) are where they are on the host, for anything within
   400 m of another player.
