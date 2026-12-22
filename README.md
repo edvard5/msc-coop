@@ -19,7 +19,7 @@ Steam and play in the same Finland.
 All players need the same mod version; the launcher takes care of that. *Remove mod* in the launcher takes it out
 again and puts back any `doorstop_config.ini` another mod had.
 
-## What it does (0.8.1)
+## What it does (0.9)
 
 - Steam lobby for up to 8 players: host, invite, join by code or from the friends list; version check.
 - Joining loads the host's world: the host's save files are sent over; the joiner's own save is backed up and
@@ -59,6 +59,8 @@ again and puts back any `doorstop_config.ini` another mod had.
   enters because someone pressed something is replayed on the others' copy of that object (about 400 objects).
   Things that act on the player themselves (getting into a car, sleeping, eating's effect) and on-screen menus stay
   local.
+- New items (bought in the shop, unpacked from a grocery bag, moose meat, spray cans...) appear for everyone: the
+  game's own item creators run on each machine and the new item gets the same ID and position.
 - Items keep the same state for everyone: bottles left in a beer crate, food eaten, fuel in a can, items used up or
   hidden. Money is shared.
 - Proximity voice chat (Steam voice), from the speaker's character; open mic or push-to-talk (V), in F9.
@@ -67,7 +69,6 @@ again and puts back any `doorstop_config.ini` another mod had.
 ## Planned
 
 - Items bought, eaten or spawned during the session
-- Items bought or spawned during the session (new objects only exist on the machine that made them)
 - Engine and wheel sound / visuals on remotely driven vehicles
 
 ## Developer mode

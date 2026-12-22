@@ -53,6 +53,7 @@ namespace MSCCoop
         public Interact interact;
         public VoiceChat voiceChat;
         public Npcs npcs;
+        public Spawns spawns;
         public bool InGame { get; private set; }
 
         // game handles (valid in the GAME scene)
@@ -83,6 +84,7 @@ namespace MSCCoop
             interact = gameObject.AddComponent<Interact>();
             voiceChat = gameObject.AddComponent<VoiceChat>();
             npcs = gameObject.AddComponent<Npcs>();
+            spawns = gameObject.AddComponent<Spawns>();
             gameObject.AddComponent<Dev>();
         }
 
@@ -128,6 +130,7 @@ namespace MSCCoop
             voice.OnScene(InGame);
             interact.OnScene(InGame);
             npcs.OnScene(InGame);
+            spawns.OnScene(InGame);
             players.OnScene(InGame);
         }
 

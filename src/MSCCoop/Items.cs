@@ -98,6 +98,19 @@ namespace MSCCoop
             if (added > 0) Log.Info("items registered: +" + added + " = " + byId.Count);
         }
 
+        // a newly spawned object, right away (its game ID is set by now, so the id matches the other games)
+        public void Register(GameObject go)
+        {
+            if (go == null) return;
+            var rb = go.GetComponent<Rigidbody>();
+            if (rb == null || byRb.ContainsKey(rb)) return;
+            int id = Ids.Of(go);
+            Item old;
+            if (byId.TryGetValue(id, out old) && old.rb != null && old.rb != rb) return;
+            var it = new Item { id = id, rb = rb, tr = rb.transform, go = go, owner = core.net.Me.m_SteamID };
+            byId[id] = it; byRb[rb] = it;
+        }
+
         bool IsItem(Rigidbody rb)
         {
             var g = rb.gameObject;
