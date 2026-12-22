@@ -29,6 +29,9 @@ namespace MSCCoop
             public Interp interp = new Interp();
             public Vector3 lastVel, lastAng;
             public GameObject go; public bool gone;
+            public Vector3 lastSentPos;
+            // the item's own state (bottles left in a crate, how much is eaten, fuel in a can...) and whether it is shown
+            public PlayMakerFSM[] fsms; public Dictionary<string, float> vars; public bool lastActive = true; float dummy;
         }
 
         readonly Dictionary<int, Item> byId = new Dictionary<int, Item>();
@@ -49,6 +52,8 @@ namespace MSCCoop
             core.net.On(Msg.ItemClaim, OnClaim);
             core.net.On(Msg.ItemSnapRequest, (m, r) => { if (core.net.IsHost) { SendSnapshot(m.Id); core.vehicles.SendSnapshot(m.Id); } });
             core.net.On(Msg.ItemSnap, OnSnapshot);
+            core.net.On(Msg.ItemVar, OnItemVar);
+            core.net.On(Msg.ItemActive, OnItemActive);
             core.net.On(Msg.ItemGone, (m, r) =>
             {
                 Item it; if (!byId.TryGetValue(r.ReadInt32(), out it) || it.gone) return;
@@ -132,6 +137,7 @@ namespace MSCCoop
                 }
                 AutoClaim(now);
                 if (now >= nextSend) { nextSend = now + SendInterval; SendOwned(); }
+                if (now >= nextVars) { nextVars = now + 0.5f; WatchVars(); }
                 foreach (var it in byId.Values)
                     if (it.following && now - it.lastRecv > 1.5f) Release(it, true); // owner went quiet without a rest message
             }
@@ -201,7 +207,8 @@ namespace MSCCoop
             foreach (var it in byId.Values)
             {
                 if (it.owner != Me || it.rb == null || Installed(it)) continue;
-                bool moving = !it.rb.isKinematic && (!it.rb.IsSleeping() && (it.rb.velocity.sqrMagnitude > 0.0025f || it.rb.angularVelocity.sqrMagnitude > 0.01f) || it == held);
+                // the hand makes a held item kinematic: always send what we hold
+                bool moving = it == held || !it.rb.isKinematic && !it.rb.IsSleeping() && (it.rb.velocity.sqrMagnitude > 0.0025f || it.rb.angularVelocity.sqrMagnitude > 0.01f);
                 if (moving) { batch.Add(it); it.moving = true; }
                 else if (it.moving) { it.moving = false; SendRest(it); }
             }
@@ -213,11 +220,88 @@ namespace MSCCoop
                 for (int k = 0; k < n; k++)
                 {
                     var it = batch[i + k];
-                    w.Write(it.id); Players.W(w, it.rb.position); WQ(w, it.rb.rotation); Players.W(w, it.rb.velocity); Players.W(w, it.rb.angularVelocity);
+                    var vel = it.rb.isKinematic ? (it.tr.position - it.lastSentPos) / SendInterval : it.rb.velocity;
+                    it.lastSentPos = it.tr.position;
+                    w.Write(it.id); Players.W(w, it.tr.position); WQ(w, it.tr.rotation); Players.W(w, vel); Players.W(w, it.rb.isKinematic ? Vector3.zero : it.rb.angularVelocity);
                     statSent++;
                 }
                 core.net.SendAll(w, false);
             }
+        }
+
+        // ---------------- the items' own FSM variables and visibility ----------------
+        float nextVars;
+        readonly HashSet<Item> applyingVars = new HashSet<Item>();
+
+        static Dictionary<string, float> Snapshot(PlayMakerFSM[] fsms)
+        {
+            var d = new Dictionary<string, float>();
+            for (int i = 0; i < fsms.Length; i++)
+            {
+                var f = fsms[i]; if (f == null) continue;
+                foreach (var v in f.FsmVariables.IntVariables) if (!IsGlobal(v)) d[i + ":i:" + v.Name] = v.Value;
+                foreach (var v in f.FsmVariables.BoolVariables) if (!IsGlobal(v)) d[i + ":b:" + v.Name] = v.Value ? 1f : 0f;
+                foreach (var v in f.FsmVariables.FloatVariables) if (!IsGlobal(v)) d[i + ":f:" + v.Name] = v.Value;
+            }
+            return d;
+        }
+
+        static bool IsGlobal(NamedVariable v) { return PlayMakerGlobals.Instance.Variables.GetVariable(v.Name) == v; }
+
+        // changes made near us (we use the item) go to the others; time-driven drift far away does not
+        void WatchVars()
+        {
+            if (core.PlayerRoot == null) return;
+            var me = core.PlayerRoot.position;
+            foreach (var it in byId.Values)
+            {
+                if (it.go == null || it.gone) continue;
+                if (it.fsms == null) { it.fsms = it.go.GetComponents<PlayMakerFSM>(); it.vars = Snapshot(it.fsms); it.lastActive = it.go.activeSelf; continue; }
+                bool near = it == held || (it.tr.position - me).sqrMagnitude < 4f * 4f;
+                if (it.go.activeSelf != it.lastActive)
+                {
+                    it.lastActive = it.go.activeSelf;
+                    if (near || !it.lastActive) { var w = core.net.Writer(Msg.ItemActive); w.Write(it.id); w.Write(it.lastActive); core.net.SendAll(w, true); }
+                }
+                if (it.fsms.Length == 0) continue;
+                var now = Snapshot(it.fsms);
+                foreach (var kv in now)
+                {
+                    float old;
+                    if (!it.vars.TryGetValue(kv.Key, out old) || old == kv.Value) continue;
+                    bool isFloat = kv.Key.Contains(":f:");
+                    if (near && (!isFloat || Mathf.Abs(kv.Value - old) >= 0.5f))
+                    {
+                        var w = core.net.Writer(Msg.ItemVar); w.Write(it.id); w.Write(kv.Key); w.Write(kv.Value); core.net.SendAll(w, true);
+                        it.vars[kv.Key] = kv.Value;
+                    }
+                    else if (!isFloat) it.vars[kv.Key] = kv.Value;
+                    else if (Mathf.Abs(kv.Value - old) >= 0.5f) it.vars[kv.Key] = kv.Value; // drift we don't send: keep the baseline current
+                }
+            }
+        }
+
+        void OnItemVar(Member m, BinaryReader r)
+        {
+            int id = r.ReadInt32(); string key = r.ReadString(); float val = r.ReadSingle();
+            Item it; if (!byId.TryGetValue(id, out it) || it.go == null) return;
+            if (it.fsms == null) { it.fsms = it.go.GetComponents<PlayMakerFSM>(); it.vars = Snapshot(it.fsms); }
+            var p = key.Split(new[] { ':' }, 3);
+            int fi; if (p.Length < 3 || !int.TryParse(p[0], out fi) || fi >= it.fsms.Length || it.fsms[fi] == null) return;
+            var vars = it.fsms[fi].FsmVariables;
+            if (p[1] == "i") { var v = vars.FindFsmInt(p[2]); if (v != null) v.Value = (int)val; }
+            else if (p[1] == "b") { var v = vars.FindFsmBool(p[2]); if (v != null) v.Value = val != 0f; }
+            else { var v = vars.FindFsmFloat(p[2]); if (v != null) v.Value = val; }
+            it.vars[key] = val;
+            if (Dev.Enabled) Log.Info(m.Name + ": " + it.go.name + " " + p[2] + " = " + val);
+        }
+
+        void OnItemActive(Member m, BinaryReader r)
+        {
+            int id = r.ReadInt32(); bool on = r.ReadBoolean();
+            Item it; if (!byId.TryGetValue(id, out it) || it.go == null) return;
+            it.lastActive = on;
+            if (it.go.activeSelf != on) { it.go.SetActive(on); Log.Info(m.Name + (on ? " brought back " : " used up ") + it.go.name); }
         }
 
         void SendRest(Item it)

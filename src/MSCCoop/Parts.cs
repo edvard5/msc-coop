@@ -95,7 +95,7 @@ namespace MSCCoop
         bool HookBolt(PlayMakerFSM fsm)
         {
             fsm.Fsm.InitData();
-            var steps = fsm.FsmStates.Select(st => st.Name).Where(n => n.StartsWith("Screw") || n.StartsWith("Unscrew")).ToList();
+            var steps = fsm.FsmStates.Select(st => st.Name).Where(n => n.StartsWith("Screw") || n.StartsWith("Unscrew") || n.StartsWith("Rotate") || n.StartsWith("Adjust") || n == "INCREASE" || n == "DECREASE").ToList(); // bolts, camshaft gear, distributor
             if (steps.Count == 0) return false;
             int id = Ids.Of(fsm.transform, "Screw");
             if (bolts.ContainsKey(id)) return false;

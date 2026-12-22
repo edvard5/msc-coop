@@ -37,8 +37,8 @@ again and puts back any `doorstop_config.ini` another mod had.
 - Items: every loose item has one owner who simulates it; the others play it back smoothly and put it down exactly
   where it came to rest. Picking something up (or knocking it over nearby) makes you the owner. A joining player gets
   the current item positions from the host.
-- Car parts: attaching a part to its place (wiring too), detaching it and tightening/loosening its bolts happen on
-  everyone's game (the game's own assembly, removal and bolt FSMs are driven through the same steps).
+- Car parts: attaching a part to its place (wiring too), detaching it, tightening/loosening its bolts and adjusting it (camshaft gear,
+  distributor) happen on everyone's game (the game's own assembly, removal and bolt FSMs are driven through the same steps).
 - Ignition keys and starters.
 - NPCs, jobs, fires and the radio (grandma, police, strawberry field, house jobs, fireplaces, grills, garbage barrel,
   house fire, radio stations, the home telephone's calls) run as on the host: every state they enter on the host is forced on the others;
@@ -57,7 +57,8 @@ again and puts back any `doorstop_config.ini` another mod had.
   enters because someone pressed something is replayed on the others' copy of that object (about 400 objects).
   Things that act on the player themselves (getting into a car, sleeping, eating's effect) and on-screen menus stay
   local.
-- Items that are eaten, drunk or used up disappear for everyone. Money is shared.
+- Items keep the same state for everyone: bottles left in a beer crate, food eaten, fuel in a can, items used up or
+  hidden. Money is shared.
 - Proximity voice chat (Steam voice), from the speaker's character; open mic or push-to-talk (V), in F9.
 - Chat in the F9 window.
 
