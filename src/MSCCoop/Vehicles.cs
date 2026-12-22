@@ -72,6 +72,8 @@ namespace MSCCoop
         public void OnMemberLeft(CSteamID id) { foreach (var v in vehs) if (v.driver == id.m_SteamID) Release(v, true); }
 
         Veh Get_(int index) { foreach (var v in vehs) if (v.index == index) return v; return null; }
+        public bool IsVehicleRoot(Transform root) { foreach (var v in vehs) if (v.tr == root) return true; return Array.IndexOf(Names, root.name) >= 0; }
+
         public Transform Get(int index) { var v = Get_(index); return v != null ? v.tr : null; }
 
         public Transform VehicleContaining(Transform t, out int index)

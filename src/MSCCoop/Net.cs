@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace MSCCoop
 {
-    public enum Msg : byte { Hello = 1, PlayerState = 2, Chat = 3, VehicleState = 4, VehicleRelease = 5, SaveRequest = 6, SaveChunk = 7 }
+    public enum Msg : byte { Hello = 1, PlayerState = 2, Chat = 3, VehicleState = 4, VehicleRelease = 5, SaveRequest = 6, SaveChunk = 7, ItemState = 8, ItemRest = 9, ItemClaim = 10, ItemSnapRequest = 11, ItemSnap = 12 }
 
     public class Member
     {
@@ -32,6 +32,8 @@ namespace MSCCoop
         public bool IsHost { get { return InLobby && SteamMatchmaking.GetLobbyOwner(lobby) == Me; } }
 
         CSteamID lobby = CSteamID.Nil;
+        public CSteamID Lobby { get { return lobby; } }
+        public CSteamID HostId { get { return InLobby ? SteamMatchmaking.GetLobbyOwner(lobby) : Me; } }
         Callback<LobbyCreated_t> cbCreated;
         Callback<LobbyEnter_t> cbEnter;
         Callback<LobbyChatUpdate_t> cbChat;
@@ -135,6 +137,7 @@ namespace MSCCoop
             core.Chat("* left the lobby");
             core.players.Clear();
             core.vehicles.Clear();
+            core.items.Clear();
         }
 
         public void InviteOverlay() { if (InLobby) SteamFriends.ActivateGameOverlayInviteDialog(lobby); }
@@ -193,7 +196,7 @@ namespace MSCCoop
                 now.Add(m);
             }
             foreach (var old in Members)
-                if (!now.Contains(old)) { core.Chat("* " + old.Name + " left"); core.players.Remove(old.Id); core.vehicles.OnMemberLeft(old.Id); SteamNetworking.CloseP2PSessionWithUser(old.Id); }
+                if (!now.Contains(old)) { core.Chat("* " + old.Name + " left"); core.players.Remove(old.Id); core.vehicles.OnMemberLeft(old.Id); core.items.OnMemberLeft(old.Id); SteamNetworking.CloseP2PSessionWithUser(old.Id); }
             Members.Clear(); Members.AddRange(now);
             if (InLobby) Status = IsHost ? "Hosting" : "Connected";
         }

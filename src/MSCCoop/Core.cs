@@ -40,11 +40,13 @@ namespace MSCCoop
     {
         public static readonly string Version = typeof(Core).Assembly.GetName().Version.ToString(3);
         public static Core I;
+        public static readonly bool GhostTest = Array.IndexOf(Environment.GetCommandLineArgs(), "-coop-ghost") >= 0;
 
         public Net net;
         public SaveSync save;
         public Players players;
         public Vehicles vehicles;
+        public Items items;
         public bool InGame { get; private set; }
 
         // game handles (valid in the GAME scene)
@@ -68,6 +70,7 @@ namespace MSCCoop
             save = new SaveSync(this);
             players = gameObject.AddComponent<Players>();
             vehicles = gameObject.AddComponent<Vehicles>();
+            items = gameObject.AddComponent<Items>();
         }
 
         public void Chat(string line)
@@ -105,6 +108,7 @@ namespace MSCCoop
                 if (autoHost && net.SteamReady && !net.InLobby) { autoHost = false; net.Host(); }
             }
             vehicles.OnScene(InGame);
+            items.OnScene(InGame);
             players.OnScene(InGame);
         }
 
@@ -129,6 +133,7 @@ namespace MSCCoop
             }
             PlayerCurrentVehicle = PlayMakerGlobals.Instance.Variables.FindFsmString("PlayerCurrentVehicle");
             Log.Info("player " + (PlayerRoot != null) + " camera " + (PlayerCamera != null) + (PlayerRoot != null ? " at " + PlayerRoot.position : ""));
+            if (Dump.Enabled) { Dump.Enabled = false; StartCoroutine(DumpLater()); }
         }
 
         public void LoadGame(string message)
@@ -144,6 +149,8 @@ namespace MSCCoop
             if (showUi) SetUi(false);
             Application.LoadLevel("GAME");
         }
+
+        System.Collections.IEnumerator DumpLater() { yield return new WaitForSeconds(15f); Dump.Run(); }
 
         void OnApplicationQuit() { save.RestoreOwn(); }
 

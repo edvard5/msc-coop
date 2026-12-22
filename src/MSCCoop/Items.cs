@@ -1,0 +1,365 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using HutongGames.PlayMaker;
+using Steamworks;
+using UnityEngine;
+
+namespace MSCCoop
+{
+    // Item / physics object sync.
+    // Every loose item has one owner (the host at first). Only the owner simulates it and streams it while it moves;
+    // everyone else holds their copy kinematic and plays the stream back, then puts it down exactly where the owner's
+    // copy came to rest. Picking an item up, or knocking it over nearby, makes you the owner.
+    public class Items : MonoBehaviour
+    {
+        const float SendInterval = 1f / 15f;
+        const int MaxPerPacket = 40;
+
+        public class Item
+        {
+            public int id; public string key;
+            public Rigidbody rb; public Transform tr;
+            public ulong owner;
+            public bool moving;               // owner side: currently being streamed
+            public bool following;            // receiver side: kinematic, playing the stream
+            public bool wasKinematic;
+            public float lastRecv;
+            public Interp interp = new Interp();
+            public Vector3 lastVel, lastAng;
+        }
+
+        readonly Dictionary<int, Item> byId = new Dictionary<int, Item>();
+        readonly Dictionary<Rigidbody, Item> byRb = new Dictionary<Rigidbody, Item>();
+        Core core;
+        float nextScan, nextSend, sceneTime;
+        int partsLayer = -1;
+        FsmBool handEmpty; FsmGameObject handObject;
+        Item held;
+        bool snapshotAsked;
+
+        void Start()
+        {
+            core = Core.I;
+            core.net.On(Msg.ItemState, OnState);
+            core.net.On(Msg.ItemRest, OnRest);
+            core.net.On(Msg.ItemClaim, OnClaim);
+            core.net.On(Msg.ItemSnapRequest, (m, r) => { if (core.net.IsHost) SendSnapshot(m.Id); });
+            core.net.On(Msg.ItemSnap, OnSnapshot);
+        }
+
+        public void OnScene(bool inGame)
+        {
+            byId.Clear(); byRb.Clear(); held = null; snapshotAsked = false;
+            handEmpty = null; handObject = null;
+            sceneTime = Time.realtimeSinceStartup; nextScan = 0f;
+            partsLayer = LayerMask.NameToLayer("Parts");
+        }
+
+        public int Count { get { return byId.Count; } }
+
+        // ---------------- registry ----------------
+        void Scan()
+        {
+            int added = 0;
+            foreach (var rb in FindObjectsOfType<Rigidbody>())
+            {
+                if (byRb.ContainsKey(rb) || !IsItem(rb)) continue;
+                string key = KeyOf(rb.transform);
+                int id = Fnv(key);
+                for (int n = 1; byId.ContainsKey(id); n++) id = Fnv(key + "#" + n); // same key twice: still unique here
+                var it = new Item { id = id, key = key, rb = rb, tr = rb.transform, owner = HostId() };
+                byId[id] = it; byRb[rb] = it; added++;
+            }
+            if (added > 0) Log.Info("items registered: +" + added + " = " + byId.Count);
+        }
+
+        bool IsItem(Rigidbody rb)
+        {
+            var g = rb.gameObject;
+            if (g.layer != partsLayer) return false;
+            if (g.tag != "PART" && g.tag != "ITEM" && g.tag != "Untagged") return false;
+            var root = rb.transform.root;
+            if (root.name == "PLAYER" || core.vehicles.IsVehicleRoot(root)) return false;
+            return true;
+        }
+
+        // Same on every machine because joiners load the host's save: the game's own item ID where it has one,
+        // otherwise the scene path with an index among same-named siblings.
+        static string KeyOf(Transform t)
+        {
+            foreach (var f in t.GetComponents<PlayMakerFSM>())
+                if (f.FsmName == "Use")
+                {
+                    var v = f.FsmVariables.StringVariables.FirstOrDefault(x => x.Name == "ID");
+                    if (v != null && !string.IsNullOrEmpty(v.Value)) return "id:" + v.Value;
+                }
+            var parts = new List<string>();
+            for (var x = t; x != null; x = x.parent)
+            {
+                int idx = 0;
+                if (x.parent != null)
+                    for (int i = 0; i < x.GetSiblingIndex(); i++) if (x.parent.GetChild(i).name == x.name) idx++;
+                parts.Insert(0, idx == 0 ? x.name : x.name + "[" + idx + "]");
+            }
+            return string.Join("/", parts.ToArray());
+        }
+
+        static int Fnv(string s) { uint h = 2166136261u; foreach (char c in s) { h ^= c; h *= 16777619; } return (int)h; }
+
+        ulong HostId() { return core.net.HostId.m_SteamID; }
+        ulong Me { get { return core.net.Me.m_SteamID; } }
+        bool Installed(Item it) { return it.tr == null || core.vehicles.IsVehicleRoot(it.tr.root); } // bolted onto a car: not ours to move
+
+        // ---------------- per frame ----------------
+        void FixedUpdate()
+        {
+            if (core == null || !core.InGame) return;
+            try
+            {
+                float now = Time.realtimeSinceStartup;
+                if (now > nextScan) { nextScan = now + 5f; Scan(); }
+                if (!core.net.InLobby) return;
+                if (!core.net.IsHost && !snapshotAsked && now - sceneTime > 12f && byId.Count > 0)
+                {
+                    snapshotAsked = true;
+                    core.net.SendTo(core.net.HostId, core.net.Writer(Msg.ItemSnapRequest), true);
+                }
+                TrackHand();
+                AutoClaim(now);
+                if (now >= nextSend) { nextSend = now + SendInterval; SendOwned(); }
+                foreach (var it in byId.Values)
+                    if (it.following && now - it.lastRecv > 1.5f) Release(it, true); // owner went quiet without a rest message
+            }
+            catch (Exception e) { Log.Error("Items.FixedUpdate", e); }
+        }
+
+        void TrackHand()
+        {
+            if (handEmpty == null)
+            {
+                var pivot = FsmVariables.GlobalVariables.FindFsmGameObject("ItemPivot");
+                if (pivot == null || pivot.Value == null) return;
+                var hand = pivot.Value.transform.parent.Find("Hand");
+                if (hand == null) return;
+                var fsm = hand.GetComponents<PlayMakerFSM>().FirstOrDefault(f => f.FsmName == "PickUp");
+                if (fsm == null) return;
+                handEmpty = fsm.FsmVariables.FindFsmBool("HandEmpty");
+                handObject = fsm.FsmVariables.FindFsmGameObject("RaycastHitObject");
+                Log.Info("hand found");
+            }
+            Item now = null;
+            if (handEmpty != null && !handEmpty.Value && handObject != null && handObject.Value != null)
+            {
+                var rb = handObject.Value.GetComponent<Rigidbody>();
+                if (rb != null) byRb.TryGetValue(rb, out now);
+            }
+            if (now != held)
+            {
+                held = now;
+                if (held != null && held.owner != Me) Claim(held);
+            }
+        }
+
+        // you bumped into it, drove into it, kicked it: take it over so your physics result is the one everyone sees
+        void AutoClaim(float now)
+        {
+            if (now - sceneTime < 15f || core.PlayerRoot == null) return;
+            var me = core.PlayerRoot.position;
+            foreach (var it in byId.Values)
+            {
+                if (it.owner == Me || it.following || it.rb == null || it.rb.isKinematic || it.rb.IsSleeping()) continue;
+                if (it.rb.velocity.sqrMagnitude < 0.25f) continue;
+                if ((it.tr.position - me).sqrMagnitude > 20f * 20f || Installed(it)) continue;
+                Claim(it);
+            }
+        }
+
+        void Claim(Item it)
+        {
+            if (it.following) Release(it, false);
+            it.owner = Me;
+            var w = core.net.Writer(Msg.ItemClaim); w.Write(it.id); core.net.SendAll(w, true);
+        }
+
+        void OnClaim(Member m, BinaryReader r)
+        {
+            Item it; if (!byId.TryGetValue(r.ReadInt32(), out it)) return;
+            if (held == it) { Claim(it); return; } // it's in our hand: we keep it (they get our claim back)
+            it.owner = m.Id.m_SteamID; it.moving = false;
+        }
+
+        // ---------------- owner: stream ----------------
+        void SendOwned()
+        {
+            var batch = new List<Item>();
+            foreach (var it in byId.Values)
+            {
+                if (it.owner != Me || it.rb == null || Installed(it)) continue;
+                bool moving = !it.rb.isKinematic && (!it.rb.IsSleeping() && (it.rb.velocity.sqrMagnitude > 0.0025f || it.rb.angularVelocity.sqrMagnitude > 0.01f) || it == held);
+                if (moving) { batch.Add(it); it.moving = true; }
+                else if (it.moving) { it.moving = false; SendRest(it); }
+            }
+            for (int i = 0; i < batch.Count; i += MaxPerPacket)
+            {
+                var w = core.net.Writer(Msg.ItemState);
+                int n = Math.Min(MaxPerPacket, batch.Count - i);
+                w.Write(Time.realtimeSinceStartup); w.Write((byte)n);
+                for (int k = 0; k < n; k++)
+                {
+                    var it = batch[i + k];
+                    w.Write(it.id); Players.W(w, it.rb.position); WQ(w, it.rb.rotation); Players.W(w, it.rb.velocity); Players.W(w, it.rb.angularVelocity);
+                }
+                core.net.SendAll(w, false);
+            }
+        }
+
+        void SendRest(Item it)
+        {
+            var w = core.net.Writer(Msg.ItemRest);
+            w.Write(it.id); Players.W(w, it.rb.position); WQ(w, it.rb.rotation);
+            core.net.SendAll(w, true);
+        }
+
+        // ---------------- receiver ----------------
+        void OnState(Member m, BinaryReader r)
+        {
+            if (!core.InGame) return;
+            float t = r.ReadSingle(); int n = r.ReadByte();
+            float now = Time.realtimeSinceStartup;
+            for (int k = 0; k < n; k++)
+            {
+                int id = r.ReadInt32(); var pos = Players.R(r); var rot = RQ(r); var vel = Players.R(r); var ang = Players.R(r);
+                Item it;
+                if (!byId.TryGetValue(id, out it) || it.rb == null) continue;
+                if (it.owner != m.Id.m_SteamID) { if (held == it) continue; it.owner = m.Id.m_SteamID; } // missed their claim
+                if (Installed(it)) continue;
+                if (!it.following)
+                {
+                    it.following = true; it.wasKinematic = it.rb.isKinematic; it.rb.isKinematic = true;
+                    it.interp.Reset();
+                }
+                it.interp.Add(t, now, pos, rot, vel);
+                it.lastRecv = now; it.lastVel = vel; it.lastAng = ang;
+            }
+        }
+
+        void OnRest(Member m, BinaryReader r)
+        {
+            Item it; if (!byId.TryGetValue(r.ReadInt32(), out it) || it.rb == null) return;
+            var pos = Players.R(r); var rot = RQ(r);
+            if (it.owner != m.Id.m_SteamID || Installed(it)) return;
+            if (it.following) Release(it, false);
+            it.tr.position = pos; it.tr.rotation = rot;
+            if (!it.rb.isKinematic) { it.rb.velocity = Vector3.zero; it.rb.angularVelocity = Vector3.zero; it.rb.Sleep(); }
+        }
+
+        void Release(Item it, bool keepMomentum)
+        {
+            it.following = false;
+            if (it.rb == null) return;
+            it.rb.isKinematic = it.wasKinematic;
+            if (!it.rb.isKinematic)
+            {
+                it.rb.velocity = keepMomentum ? it.lastVel : Vector3.zero;
+                it.rb.angularVelocity = keepMomentum ? it.lastAng : Vector3.zero;
+            }
+        }
+
+        void Update()
+        {
+            if (core == null || !core.InGame) return;
+            float now = Time.realtimeSinceStartup;
+            foreach (var it in byId.Values)
+            {
+                if (!it.following || it.tr == null) continue;
+                Vector3 p; Quaternion q;
+                if (it.interp.Sample(now, out p, out q)) { it.tr.position = p; it.tr.rotation = q; }
+            }
+        }
+
+        public void OnMemberLeft(CSteamID id)
+        {
+            ulong host = HostId();
+            foreach (var it in byId.Values)
+                if (it.owner == id.m_SteamID) { it.owner = host; if (it.following) Release(it, true); }
+        }
+
+        public void Clear() { foreach (var it in byId.Values) if (it.following) Release(it, false); }
+
+        // ---------------- join snapshot ----------------
+        void SendSnapshot(CSteamID to)
+        {
+            var list = byId.Values.Where(i => i.rb != null && !Installed(i)).ToList();
+            for (int i = 0; i < list.Count; i += 200)
+            {
+                var w = core.net.Writer(Msg.ItemSnap);
+                int n = Math.Min(200, list.Count - i);
+                w.Write((short)n);
+                for (int k = 0; k < n; k++) { var it = list[i + k]; w.Write(it.id); Players.W(w, it.tr.position); WQ(w, it.tr.rotation); }
+                core.net.SendTo(to, w, true);
+            }
+            Log.Info("item snapshot sent: " + list.Count);
+        }
+
+        void OnSnapshot(Member m, BinaryReader r)
+        {
+            if (!core.InGame || !m.IsHost) return;
+            int n = r.ReadInt16(), applied = 0, missing = 0;
+            for (int k = 0; k < n; k++)
+            {
+                int id = r.ReadInt32(); var pos = Players.R(r); var rot = RQ(r);
+                Item it;
+                if (!byId.TryGetValue(id, out it) || it.rb == null) { missing++; continue; }
+                if (Installed(it) || it == held) continue;
+                if ((it.tr.position - pos).sqrMagnitude < 0.0001f) continue;
+                it.tr.position = pos; it.tr.rotation = rot;
+                if (!it.rb.isKinematic) { it.rb.velocity = Vector3.zero; it.rb.angularVelocity = Vector3.zero; it.rb.Sleep(); }
+                applied++;
+            }
+            Log.Info("item snapshot from host: moved " + applied + ", unknown " + missing + " of " + n);
+        }
+
+        static void WQ(BinaryWriter w, Quaternion q) { w.Write(q.x); w.Write(q.y); w.Write(q.z); w.Write(q.w); }
+        static Quaternion RQ(BinaryReader r) { return new Quaternion(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle()); }
+    }
+
+    // Snapshot interpolation timed by the sender's clock (shared by items).
+    public class Interp
+    {
+        struct S { public float t; public Vector3 p, v; public Quaternion q; }
+        readonly List<S> buf = new List<S>();
+        float offset, interval = 0.066f, lastT = -1f, jitter; bool haveOffset;
+
+        public void Reset() { buf.Clear(); haveOffset = false; lastT = -1f; }
+
+        public void Add(float t, float now, Vector3 p, Quaternion q, Vector3 v)
+        {
+            if (lastT >= 0f) { if (t <= lastT) return; interval = Mathf.Lerp(interval, Mathf.Clamp(t - lastT, 0.01f, 0.4f), 0.1f); }
+            lastT = t;
+            float off = now - t;
+            if (!haveOffset || off < offset) { offset = off; haveOffset = true; } else offset = Mathf.Lerp(offset, off, 0.002f);
+            jitter = Mathf.Lerp(jitter, Mathf.Abs(off - offset), 0.1f);
+            buf.Add(new S { t = t, p = p, q = q, v = v });
+            if (buf.Count > 30) buf.RemoveAt(0);
+        }
+
+        public bool Sample(float now, out Vector3 p, out Quaternion q)
+        {
+            p = Vector3.zero; q = Quaternion.identity;
+            if (buf.Count == 0) return false;
+            float rt = now - offset - Mathf.Clamp(0.04f + interval + jitter * 2.5f, 0.05f, 0.35f);
+            var last = buf[buf.Count - 1];
+            if (rt >= last.t) { float ex = Mathf.Min(rt - last.t, 0.15f); p = last.p + last.v * ex; q = last.q; return true; }
+            if (rt <= buf[0].t) { p = buf[0].p; q = buf[0].q; return true; }
+            int i = 0; while (i < buf.Count - 2 && buf[i + 1].t < rt) i++;
+            var a = buf[i]; var b = buf[i + 1];
+            float k = (rt - a.t) / Mathf.Max(1e-4f, b.t - a.t), dt = b.t - a.t, k2 = k * k, k3 = k2 * k;
+            p = (2 * k3 - 3 * k2 + 1) * a.p + (k3 - 2 * k2 + k) * dt * a.v + (-2 * k3 + 3 * k2) * b.p + (k3 - k2) * dt * b.v;
+            q = Quaternion.Slerp(a.q, b.q, k);
+            while (buf.Count > 2 && buf[1].t < rt) buf.RemoveAt(0);
+            return true;
+        }
+    }
+}
