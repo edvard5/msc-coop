@@ -104,7 +104,10 @@ static class Game
     public static Version Installed(string dir)
     {
         var f = Path.Combine(dir, VersionFile);
-        return File.Exists(f) && File.Exists(Path.Combine(dir, @"mysummercar_Data\Managed\MSCCoop.dll")) ? ParseVersion(File.ReadAllText(f)) : null;
+        // all three files must be there; a game reinstall or another mod's uninstall can take the loader away
+        bool complete = File.Exists(f) && File.Exists(Path.Combine(dir, @"mysummercar_Data\Managed\MSCCoop.dll")) &&
+                        File.Exists(Path.Combine(dir, @"mysummercar_Data\Managed\MSCCoop.Loader.dll")) && File.Exists(Path.Combine(dir, "winhttp.dll"));
+        return complete ? ParseVersion(File.ReadAllText(f)) : null;
     }
 
     // Zip layout = game folder layout. winhttp.dll (UnityDoorstop) is only written when the game has none,
@@ -206,7 +209,7 @@ class LauncherForm : Form
             }
 
             var inst = Game.Installed(game);
-            if (latest != null && (inst == null || latest.Version > inst) && latest.Assets.ContainsKey(Program.ModAsset))
+            if (latest != null && (inst == null || latest.Version > inst || manual && Game.Installed(game) == null) && latest.Assets.ContainsKey(Program.ModAsset))
             {
                 if (Game.Running()) { Say("Close My Summer Car to install the update."); return; }
                 Say((inst == null ? "Installing" : "Updating") + " the mod " + latest.Tag + "...");
