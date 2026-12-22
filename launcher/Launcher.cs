@@ -167,11 +167,13 @@ class LauncherForm : Form
         play.Text = "PLAY"; play.SetBounds(20, 136, 330, 48); play.Font = new Font("Segoe UI Semibold", 14f); play.FlatStyle = FlatStyle.Flat; play.BackColor = Color.FromArgb(60, 110, 60); play.Enabled = false;
         check.Text = "Check for updates"; check.SetBounds(360, 136, 140, 48); check.FlatStyle = FlatStyle.Flat;
         log.SetBounds(20, 196, 480, 148); log.Multiline = true; log.ReadOnly = true; log.ScrollBars = ScrollBars.Vertical; log.BackColor = Color.FromArgb(20, 20, 20); log.ForeColor = Color.Silver; log.BorderStyle = BorderStyle.None;
-        Controls.AddRange(new Control[] { title, status, versions, bar, play, check, log });
+        var remove = new LinkLabel { Text = "Remove mod", AutoSize = true, Location = new Point(430, 22), LinkColor = Color.DarkGray };
+        remove.Click += (s, e) => RemoveMod();
+        Controls.AddRange(new Control[] { title, status, versions, bar, play, check, log, remove });
         play.Click += async (s, e) => await Play();
         check.Click += async (s, e) => await Prepare(true);
         Shown += async (s, e) => await Prepare(false);
-        FormClosing += (s, e) => { if (game != null && !Game.Running()) Game.RestoreLoader(game); };
+
     }
 
     void Say(string s) { log.AppendText(s + "\r\n"); status.Text = s; }
@@ -189,7 +191,6 @@ class LauncherForm : Form
                     if (d.ShowDialog(this) == DialogResult.OK && File.Exists(Path.Combine(d.SelectedPath, "mysummercar.exe"))) game = d.SelectedPath;
                 if (game == null) { Say("My Summer Car not found."); return; }
             }
-            if (!Game.Running()) Game.RestoreLoader(game); // left over from a crash
             Say("Checking for updates...");
             try { latest = await Task.Run(() => Release.Latest()); }
             catch (Exception e) { latest = null; Say("Could not reach GitHub (" + e.Message + ")"); }
@@ -221,6 +222,7 @@ class LauncherForm : Form
             versions.Text = "Mod " + (inst != null ? inst.ToString() : "not installed") + "   ·   latest " + (latest != null ? latest.Tag : "?") + "   ·   " + game;
             bar.Value = 0;
             if (inst == null) { Say("The mod is not installed and could not be downloaded."); return; }
+            if (!Game.Running()) Game.EnableLoader(game); // stays on, so Steam invites start the game with the mod
             Say(manual ? "Up to date." : "Ready. Press PLAY. F9 in game opens the co-op window.");
             play.Enabled = true;
         }
@@ -240,16 +242,26 @@ class LauncherForm : Form
             Process.Start(new ProcessStartInfo("steam://rungameid/" + Game.AppId) { UseShellExecute = true });
             Process proc = null;
             for (int i = 0; i < 1800 && proc == null; i++) { proc = Process.GetProcessesByName("mysummercar").FirstOrDefault(); if (proc == null) await Task.Delay(100); }
-            if (proc == null) { Say("The game did not start within 3 minutes."); Game.RestoreLoader(game); return; }
-            Say("Playing. Keep this window open; it switches the loader back off when the game closes.");
+            if (proc == null) { Say("The game did not start within 3 minutes."); return; }
+            Say("Playing. You can close the launcher.");
             WindowState = FormWindowState.Minimized;
             await Task.Run(() => proc.WaitForExit());
-            Game.RestoreLoader(game);
             WindowState = FormWindowState.Normal;
             Say("Game closed.");
         }
-        catch (Exception e) { Say("Error: " + e.Message); try { Game.RestoreLoader(game); } catch { } }
+        catch (Exception e) { Say("Error: " + e.Message); }
         finally { play.Enabled = check.Enabled = true; }
+    }
+
+    void RemoveMod()
+    {
+        if (game == null || Game.Running()) { Say("Close My Summer Car first."); return; }
+        if (MessageBox.Show(this, "Remove MSC Co-op from the game? Your saves stay.", "Remove", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+        Game.RestoreLoader(game);
+        foreach (var f in new[] { @"mysummercar_Data\Managed\MSCCoop.dll", @"mysummercar_Data\Managed\MSCCoop.Loader.dll", Game.VersionFile })
+        { var p = Path.Combine(game, f); if (File.Exists(p)) File.Delete(p); }
+        Say("Removed. winhttp.dll (the loader) stays; it does nothing without the mod. PLAY installs the mod again.");
+        play.Enabled = false;
     }
 
     static void CleanupOldLauncher()

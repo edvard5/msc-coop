@@ -9,19 +9,21 @@ Steam and play in the same Finland.
 
 1. Download **MSCCoop-Launcher.exe** from the [latest release](../../releases/latest) and put it anywhere.
 2. Start it. It finds My Summer Car, downloads the mod and keeps both itself and the mod up to date on every start.
-3. Press **PLAY**. The game starts through Steam with the mod switched on for that session. Leave the launcher open;
-   when the game closes it switches the mod back off, so starting the game straight from Steam stays single player.
-4. In the game press **F9**: *Host a game* creates a friends-only lobby and copies its code. Friends join with the
-   code, from a Steam invite (*Invite* button) or with *Join game* in the Steam friends list.
-5. Everyone loads into the game as usual (Continue).
+3. Press **PLAY** (or start the game from Steam; the mod stays installed and does nothing until you host or join).
+4. **Host:** in the main menu press **F9** and *Host a game*. Your save loads and the lobby code is copied.
+   Invite friends with the *Invite* button (Steam overlay) or send them the code.
+5. **Join:** accept the Steam invite (or *Join game* in the Steam friends list, or F9 and the code) while in the main
+   menu, or even with the game closed. The host's save comes over and you load into the host's world. Your own save is
+   kept aside and comes back when you leave or quit.
 
-All players need the same mod version; the launcher takes care of that. Other mods that use the same loader
-(`winhttp.dll`, UnityDoorstop) keep working: the launcher only changes `doorstop_config.ini` while you play and
-puts the old one back afterwards.
+All players need the same mod version; the launcher takes care of that. *Remove mod* in the launcher takes it out
+again and puts back any `doorstop_config.ini` another mod had.
 
-## What it does (0.1)
+## What it does (0.2)
 
 - Steam lobby for up to 8 players: host, invite, join by code or from the friends list; version check.
+- Joining loads the host's world: the host's save files are sent over; the joiner's own save is backed up and
+  restored afterwards (also after a crash, at the next start).
 - Players: everyone sees everyone (a simple figure with a name tag for now), moved with snapshot interpolation
   timed by the sender's clock, so they move smoothly at any frame rate and through packet loss.
 - Vehicles: the player in the driver's seat simulates the vehicle and streams it at 25 Hz; the others play the
@@ -34,7 +36,7 @@ puts the old one back afterwards.
 - Real character model and animations
 - Items and physics objects (ownership on grab, smooth hand-off)
 - Car parts, bolts and wiring; doors, lights, radio
-- World: time of day, weather, shops, jobs; the host's save loaded on every client
+- World: time of day, weather, shops, jobs; live state of a world the host has been playing in for a while
 - Engine and wheel sound / visuals on remotely driven vehicles
 
 ## Building

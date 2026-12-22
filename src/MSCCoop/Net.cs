@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace MSCCoop
 {
-    public enum Msg : byte { Hello = 1, PlayerState = 2, Chat = 3, VehicleState = 4, VehicleRelease = 5 }
+    public enum Msg : byte { Hello = 1, PlayerState = 2, Chat = 3, VehicleState = 4, VehicleRelease = 5, SaveRequest = 6, SaveChunk = 7 }
 
     public class Member
     {
@@ -14,6 +14,7 @@ namespace MSCCoop
         public string Name = "?";
         public string Version;
         public bool IsHost, IsMe;
+        public int sent, recv; // traffic counters for the log
     }
 
     // Steam lobby + P2P transport. Everyone sends to everyone (small groups), host = lobby owner.
@@ -37,10 +38,17 @@ namespace MSCCoop
         Callback<GameLobbyJoinRequested_t> cbJoinReq;
         Callback<P2PSessionRequest_t> cbP2P;
         Callback<LobbyDataUpdate_t> cbData;
-        readonly byte[] buf = new byte[64 * 1024];
+        byte[] buf = new byte[64 * 1024];
+        float nextStats;
         float nextHello, nextMemberRefresh;
         readonly Dictionary<Msg, Action<Member, BinaryReader>> handlers = new Dictionary<Msg, Action<Member, BinaryReader>>();
         string pendingJoin;
+        CSteamID pendingJoinId = CSteamID.Nil;
+
+        public void OnMainMenu()
+        {
+            if (pendingJoinId.m_SteamID != 0) { var id = pendingJoinId; pendingJoinId = CSteamID.Nil; JoinId(id); }
+        }
 
         public Net(Core core)
         {
@@ -73,7 +81,10 @@ namespace MSCCoop
             cbJoinReq = Callback<GameLobbyJoinRequested_t>.Create(p => JoinId(p.m_steamIDLobby));
             cbP2P = Callback<P2PSessionRequest_t>.Create(p =>
             {
-                if (IsMember(p.m_steamIDRemote)) SteamNetworking.AcceptP2PSessionWithUser(p.m_steamIDRemote);
+                // check the lobby itself: our member list may not have caught up with a new player yet
+                bool ok = InLobbyNow(p.m_steamIDRemote);
+                Log.Info("p2p request from " + p.m_steamIDRemote.m_SteamID + (ok ? " accepted" : " ignored (not in our lobby)"));
+                if (ok) SteamNetworking.AcceptP2PSessionWithUser(p.m_steamIDRemote);
             });
             SteamReady = true;
             Log.Info("steam ready, me=" + Me.m_SteamID);
@@ -98,6 +109,14 @@ namespace MSCCoop
 
         void JoinId(CSteamID id)
         {
+            if (core.InGame)
+            {
+                // joining loads the host's save, so it has to start from the main menu
+                pendingJoinId = id;
+                core.Chat("* to join, quit to the main menu; you will join automatically there");
+                Status = "Quit to the main menu to join";
+                return;
+            }
             if (InLobby) Leave();
             Status = "Joining...";
             SteamMatchmaking.JoinLobby(id);
@@ -111,6 +130,8 @@ namespace MSCCoop
             Members.Clear();
             try { SteamFriends.ClearRichPresence(); } catch { }
             Status = "Not connected";
+            core.save.Cancel();
+            if (!core.InGame) core.save.RestoreOwn(); // in the game it is restored when the game quits
             core.Chat("* left the lobby");
             core.players.Clear();
             core.vehicles.Clear();
@@ -126,6 +147,8 @@ namespace MSCCoop
             SteamMatchmaking.SetLobbyData(id, "name", SteamFriends.GetPersonaName());
             core.Chat("* lobby created, code " + Code.Encode(id.m_SteamID) + " (copied)");
             CopyCode(id);
+            Log.Info("lobby created " + id.m_SteamID);
+            if (!core.InGame) core.LoadGame("Loading your save..."); // host plays from their own save
         }
 
         static void CopyCode(CSteamID id)
@@ -149,6 +172,7 @@ namespace MSCCoop
             nextHello = 0;
             core.Chat("* joined lobby " + LobbyCode);
             Log.Info("entered lobby " + lobby.m_SteamID + " host=" + IsHost);
+            if (!IsHost) core.save.Request(SteamMatchmaking.GetLobbyOwner(lobby));
         }
 
         void RefreshMembers()
@@ -174,7 +198,13 @@ namespace MSCCoop
             if (InLobby) Status = IsHost ? "Hosting" : "Connected";
         }
 
-        bool IsMember(CSteamID id) { return Members.Exists(m => m.Id == id); }
+        bool InLobbyNow(CSteamID id)
+        {
+            if (!InLobby) return false;
+            int n = SteamMatchmaking.GetNumLobbyMembers(lobby);
+            for (int i = 0; i < n; i++) if (SteamMatchmaking.GetLobbyMemberByIndex(lobby, i) == id) return true;
+            return false;
+        }
         public Member Find(CSteamID id) { return Members.Find(m => m.Id == id); }
 
         // ---------------- traffic ----------------
@@ -183,6 +213,7 @@ namespace MSCCoop
             if (!SteamReady) { if (Time.frameCount % 30 == 0) TryInitSteam(); return; }
             if (!InLobby) return;
             if (Time.realtimeSinceStartup > nextMemberRefresh) { nextMemberRefresh = Time.realtimeSinceStartup + 2f; RefreshMembers(); }
+            if (Time.realtimeSinceStartup > nextStats) { nextStats = Time.realtimeSinceStartup + 10f; LogStats(); }
             if (Time.realtimeSinceStartup > nextHello)
             {
                 nextHello = Time.realtimeSinceStartup + 5f;
@@ -192,9 +223,12 @@ namespace MSCCoop
             while (SteamNetworking.IsP2PPacketAvailable(out size, Channel))
             {
                 uint read; CSteamID from;
+                if (size > buf.Length) buf = new byte[size];
                 if (!SteamNetworking.ReadP2PPacket(buf, (uint)buf.Length, out read, out from, Channel)) break;
                 var m = Find(from);
+                if (m == null && InLobbyNow(from)) { RefreshMembers(); m = Find(from); }
                 if (m == null || m.IsMe || read == 0) continue;
+                m.recv++;
                 try
                 {
                     using (var r = new BinaryReader(new MemoryStream(buf, 0, (int)read)))
@@ -222,7 +256,24 @@ namespace MSCCoop
             var data = ms.GetBuffer(); uint len = (uint)ms.Length;
             var mode = reliable ? EP2PSend.k_EP2PSendReliable : EP2PSend.k_EP2PSendUnreliableNoDelay;
             foreach (var m in Members)
-                if (!m.IsMe) SteamNetworking.SendP2PPacket(m.Id, data, len, mode, Channel);
+                if (!m.IsMe && SteamNetworking.SendP2PPacket(m.Id, data, len, mode, Channel)) m.sent++;
+        }
+
+        public void SendTo(CSteamID to, BinaryWriter w, bool reliable)
+        {
+            var ms = (MemoryStream)w.BaseStream;
+            SteamNetworking.SendP2PPacket(to, ms.GetBuffer(), (uint)ms.Length, reliable ? EP2PSend.k_EP2PSendReliable : EP2PSend.k_EP2PSendUnreliableNoDelay, Channel);
+        }
+
+        void LogStats()
+        {
+            foreach (var m in Members)
+            {
+                if (m.IsMe) continue;
+                P2PSessionState_t st; bool has = SteamNetworking.GetP2PSessionState(m.Id, out st);
+                Log.Info("peer " + m.Name + ": sent " + m.sent + " recv " + m.recv + " in 10 s, session " + (has ? "active=" + st.m_bConnectionActive + " relay=" + st.m_bUsingRelay + " err=" + st.m_eP2PSessionError : "none"));
+                m.sent = m.recv = 0;
+            }
         }
 
         public void SendChat(string text)

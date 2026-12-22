@@ -47,17 +47,25 @@ namespace MSCCoop
             core.net.On(Msg.VehicleRelease, (m, r) => { int i = r.ReadSByte(); var v = Get_(i); if (v != null && v.driver == m.Id.m_SteamID) Release(v, true); });
         }
 
+        float nextFind;
+
         public void OnScene(bool inGame)
         {
-            vehs.Clear(); drivingIndex = -1;
-            if (!inGame) return;
+            vehs.Clear(); drivingIndex = -1; nextFind = 0f;
+            if (inGame) FindMissing();
+        }
+
+        // some vehicles only become active a while after the scene loads; keep looking for the missing ones
+        void FindMissing()
+        {
             for (int i = 0; i < Names.Length; i++)
             {
+                if (Get_(i) != null) continue;
                 var go = GameObject.Find(Names[i]);
-                if (go == null) { Log.Info("vehicle not found: " + Names[i]); continue; }
+                if (go == null) continue;
                 vehs.Add(new Veh { index = i, tr = go.transform, rb = go.GetComponent<Rigidbody>(), dt = go.GetComponent<Drivetrain>() });
+                Log.Info("vehicle found: " + Names[i]);
             }
-            Log.Info("vehicles found: " + vehs.Count);
         }
 
         public void Clear() { foreach (var v in vehs) if (v.held) Release(v, false); }
@@ -78,6 +86,7 @@ namespace MSCCoop
             if (core == null || !core.InGame) return;
             try
             {
+                if (vehs.Count < Names.Length && Time.realtimeSinceStartup > nextFind) { nextFind = Time.realtimeSinceStartup + 5f; FindMissing(); }
                 int now = LocalDrivingIndex();
                 if (now != drivingIndex)
                 {

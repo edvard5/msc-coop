@@ -42,6 +42,7 @@ namespace MSCCoop
         public static Core I;
 
         public Net net;
+        public SaveSync save;
         public Players players;
         public Vehicles vehicles;
         public bool InGame { get; private set; }
@@ -57,12 +58,14 @@ namespace MSCCoop
         Vector2 chatScroll;
         readonly List<Behaviour> disabledLook = new List<Behaviour>();
         string lastScene;
+        bool autoHost = Array.IndexOf(Environment.GetCommandLineArgs(), "-coop-autohost") >= 0; // for testing
 
         void Awake()
         {
             I = this;
             Log.Info("loaded");
             net = new Net(this);
+            save = new SaveSync(this);
             players = gameObject.AddComponent<Players>();
             vehicles = gameObject.AddComponent<Vehicles>();
         }
@@ -81,6 +84,9 @@ namespace MSCCoop
                 string scene = Application.loadedLevelName;
                 if (scene != lastScene) { lastScene = scene; OnScene(scene); }
                 net.Update();
+                save.Update();
+                if (InGame && PlayerRoot == null && Time.frameCount % 60 == 0) FindPlayer();
+                if (autoHost && Application.loadedLevelName == "MainMenu" && net.SteamReady && !net.InLobby) { autoHost = false; net.Host(); }
                 if (Input.GetKeyDown(KeyCode.F9)) SetUi(!showUi);
             }
             catch (Exception e) { Log.Error("Core.Update", e); }
@@ -91,20 +97,55 @@ namespace MSCCoop
             Log.Info("scene " + scene);
             InGame = scene == "GAME";
             PlayerRoot = PlayerCamera = null;
-            if (InGame)
+            if (InGame) FindPlayer();
+            if (scene == "MainMenu")
             {
-                var p = GameObject.Find("PLAYER");
-                if (p != null)
-                {
-                    PlayerRoot = p.transform;
-                    PlayerCamera = p.transform.Find("Pivot/AnimPivot/Camera/FPSCamera/FPSCamera");
-                }
-                PlayerCurrentVehicle = PlayMakerGlobals.Instance.Variables.FindFsmString("PlayerCurrentVehicle");
-                Log.Info("player " + (PlayerRoot != null) + " camera " + (PlayerCamera != null));
+                if (!save.Waiting) save.RestoreOwn(); // back from someone's world (or after a crash)
+                net.OnMainMenu();
+                if (autoHost && net.SteamReady && !net.InLobby) { autoHost = false; net.Host(); }
             }
             vehicles.OnScene(InGame);
             players.OnScene(InGame);
         }
+
+        float nextPlayerLog;
+
+        void FindPlayer()
+        {
+            var p = GameObject.Find("PLAYER");
+            if (p == null)
+                foreach (var g in Resources.FindObjectsOfTypeAll<GameObject>())
+                    if (g.name == "PLAYER" && g.transform.parent == null && g.activeInHierarchy) { p = g; break; }
+            if (p == null)
+            {
+                if (Time.realtimeSinceStartup > nextPlayerLog) { nextPlayerLog = Time.realtimeSinceStartup + 10f; Log.Info("player object not found yet"); }
+                PlayerCurrentVehicle = PlayMakerGlobals.Instance.Variables.FindFsmString("PlayerCurrentVehicle");
+                return;
+            }
+            if (p != null)
+            {
+                PlayerRoot = p.transform;
+                PlayerCamera = p.transform.Find("Pivot/AnimPivot/Camera/FPSCamera/FPSCamera");
+            }
+            PlayerCurrentVehicle = PlayMakerGlobals.Instance.Variables.FindFsmString("PlayerCurrentVehicle");
+            Log.Info("player " + (PlayerRoot != null) + " camera " + (PlayerCamera != null) + (PlayerRoot != null ? " at " + PlayerRoot.position : ""));
+        }
+
+        public void LoadGame(string message)
+        {
+            Chat("* " + message);
+            Log.Info("loading GAME: " + message);
+            StartCoroutine(LoadSoon());
+        }
+
+        System.Collections.IEnumerator LoadSoon()
+        {
+            yield return new WaitForSeconds(0.5f);
+            if (showUi) SetUi(false);
+            Application.LoadLevel("GAME");
+        }
+
+        void OnApplicationQuit() { save.RestoreOwn(); }
 
         // ---------------- F9 window ----------------
         void SetUi(bool on)
@@ -136,26 +177,31 @@ namespace MSCCoop
         void DrawHint()
         {
             if (!InGame && Application.loadedLevelName != "MainMenu") return;
-            string s = net.InLobby ? "Co-op: " + net.Members.Count + " in lobby  [F9]" : "Co-op: F9";
+            string s = save.Progress != "" ? "Co-op: " + save.Progress : net.InLobby ? "Co-op: " + net.Members.Count + " in lobby  [F9]" : "Co-op: F9";
             GUI.Label(new Rect(10, Screen.height - 24, 400, 22), s);
         }
 
         void DrawWindow(int id)
         {
             GUILayout.Label(net.Status);
+            if (save.Progress != "") GUILayout.Label(save.Progress);
             if (!net.SteamReady) { GUILayout.Label("Waiting for Steam..."); GUI.DragWindow(); return; }
 
             if (!net.InLobby)
             {
-                if (GUILayout.Button("Host a game")) net.Host();
+                if (GUILayout.Button(InGame ? "Host a game (friends get your last saved game)" : "Host a game (loads your save)")) net.Host();
                 GUILayout.Space(6);
-                GUILayout.BeginHorizontal();
-                GUILayout.Label("Code:", GUILayout.Width(40));
-                joinCode = GUILayout.TextField(joinCode, 20);
-                if (GUILayout.Button("Join", GUILayout.Width(60))) net.Join(joinCode);
-                GUILayout.EndHorizontal();
-                GUILayout.Label("Or accept a Steam invite / use \"Join game\" in the Steam friends list.");
-                GUILayout.Label("Both players load into the game the usual way (Continue).");
+                if (InGame) GUILayout.Label("To join someone, quit to the main menu first.");
+                else
+                {
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label("Code:", GUILayout.Width(40));
+                    joinCode = GUILayout.TextField(joinCode, 20);
+                    if (GUILayout.Button("Join", GUILayout.Width(60))) net.Join(joinCode);
+                    GUILayout.EndHorizontal();
+                    GUILayout.Label("Or accept a Steam invite / \"Join game\" in the Steam friends list.");
+                    GUILayout.Label("Joining loads the host's world; your own save is kept aside and comes back afterwards.");
+                }
             }
             else
             {

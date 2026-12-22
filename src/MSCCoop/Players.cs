@@ -11,7 +11,7 @@ namespace MSCCoop
     {
         const float SendInterval = 0.05f;
         readonly Dictionary<ulong, RemotePlayer> remotes = new Dictionary<ulong, RemotePlayer>();
-        float nextSend;
+        float nextSend, nextLog;
         Core core;
 
         void Start()
@@ -37,6 +37,13 @@ namespace MSCCoop
         void Update()
         {
             if (core == null || !core.InGame || !core.net.InLobby || core.PlayerRoot == null) return;
+            if (Time.realtimeSinceStartup > nextLog)
+            {
+                nextLog = Time.realtimeSinceStartup + 10f;
+                var parts = new List<string>();
+                foreach (var kv in remotes) if (kv.Value != null) parts.Add(kv.Value.name + " at " + kv.Value.transform.position);
+                Log.Info("me at " + core.PlayerRoot.position + "; remote players: " + (parts.Count == 0 ? "none yet" : string.Join(", ", parts.ToArray())));
+            }
             if (Time.realtimeSinceStartup < nextSend) return;
             nextSend = Time.realtimeSinceStartup + SendInterval;
             try { SendState(); } catch (Exception e) { Log.Error("Players.SendState", e); }
