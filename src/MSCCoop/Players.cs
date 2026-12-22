@@ -196,6 +196,8 @@ namespace MSCCoop
             rp.Add(s, Time.realtimeSinceStartup);
         }
 
+        public Transform HeadOf(ulong id) { RemotePlayer rp; return remotes.TryGetValue(id, out rp) && rp != null ? rp.Head : null; }
+
         internal static void W(BinaryWriter w, Vector3 v) { w.Write(v.x); w.Write(v.y); w.Write(v.z); }
         internal static Vector3 R(BinaryReader r) { return new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()); }
     }
@@ -221,6 +223,8 @@ namespace MSCCoop
             public Animation anim; public string walk, idle;
             public float eyeHeight = 1.62f; // eyes above the feet when standing
             public GameObject body;
+            public Transform collarL, collarR; public Animation armAnimL, armAnimR; // the NPCs' arm layers (gestures)
+            public Transform skeleton; public float seatEyeHeight = -1f;
         }
 
         public static RemotePlayer Create(string name, ulong id, Appearance look)
@@ -280,6 +284,9 @@ namespace MSCCoop
             m.head = F("HeadPivot"); m.thighL = F("thig_left"); m.thighR = F("thig_right"); m.kneeL = F("knee_left"); m.kneeR = F("knee_right");
             m.shoulderL = F("shoulder_left"); m.shoulderR = F("shoulder_right"); m.armL = F("arm_left"); m.armR = F("arm_right");
             m.handL = F("hand_left"); m.handR = F("hand_right");
+            m.collarL = F("collar_left"); m.collarR = F("collar_right"); m.skeleton = ch.transform.Find("skeleton");
+            if (m.collarL != null) m.armAnimL = m.collarL.GetComponent<Animation>() ?? m.collarL.gameObject.AddComponent<Animation>();
+            if (m.collarR != null) m.armAnimR = m.collarR.GetComponent<Animation>() ?? m.collarR.gameObject.AddComponent<Animation>();
             var sk = ch.transform.Find("skeleton");
             m.anim = sk != null ? sk.GetComponent<Animation>() : null;
             var clips = new List<string>();
@@ -288,7 +295,7 @@ namespace MSCCoop
                 foreach (AnimationState st in m.anim) clips.Add(st.name);
                 m.walk = clips.FirstOrDefault(c => c.ToLower().Contains("walk"));
                 m.idle = clips.FirstOrDefault(c => c.ToLower().Contains("idle") || c.ToLower().Contains("stand"));
-                foreach (var a in ch.GetComponentsInChildren<Animation>(true)) if (a != m.anim) a.enabled = false; // gesture layers of the pedestrian
+                foreach (var a in ch.GetComponentsInChildren<Animation>(true)) if (a != m.anim) a.Stop(); // arm layers: we play the game's gesture clips on them
                 // rest pose = the standing clip, not whatever stride the pedestrian was in when copied
                 if (m.idle != null) { m.anim.Play(m.idle); m.anim.Sample(); }
             }
@@ -385,7 +392,7 @@ namespace MSCCoop
             speed = Mathf.Lerp(speed, sitting ? 0f : Mathf.Min(flat.magnitude / dt, 8f), 1f - Mathf.Exp(-8f * dt));
             lastPos = pos;
             // seated: pos is the driver's eye position; hang the body below it (sitting does not change the spine)
-            transform.position = sitting ? pos - Vector3.up * (model != null ? model.eyeHeight : 1.62f) : pos;
+            transform.position = sitting ? pos - Vector3.up * EyeHeight : pos;
             transform.rotation = Quaternion.Euler(0, yaw, 0);
             gesture = (Players.Gesture)b.gesture;
             if ((gesture & Players.Gesture.Crouch) != 0 && !sitting) transform.position -= Vector3.up * 0.35f;
@@ -403,6 +410,7 @@ namespace MSCCoop
         {
             if (model == null) return;
             var m = model;
+            var g = gesture;
             bool clipWalk = m.anim != null && m.walk != null && !sitting;
             if (sitting && m.anim != null && m.anim.isPlaying) m.anim.Stop();
             if (clipWalk)
@@ -411,62 +419,104 @@ namespace MSCCoop
                 else if (m.idle != null) m.anim.CrossFade(m.idle, 0.3f);
                 else m.anim.Stop();
             }
-            // our own bones: start from the rest pose each frame, then bend in world space around the body's axes
-            // the walk clip moves the limbs while walking; standing still nothing does, so start every frame from the rest pose
+
+            // arms: the game's own gesture clips on the NPC arm layers where it has one, our pose otherwise
+            string clipR = null, clipL = null; bool procR = false, procL = false;
+            if ((g & Players.Gesture.Wave) != 0) clipR = "fat_waving_hello";
+            else if ((g & Players.Gesture.Punch) != 0) clipR = "cop_arm_right_smack";
+            else if ((g & Players.Gesture.Drink) != 0) clipR = "fat_handsright_drink";
+            else if ((g & Players.Gesture.Finger) != 0) procR = true;
+            else if ((g & Players.Gesture.Hold) != 0) { clipR = "fat_handsright_carry"; procL = true; }
+            if ((g & Players.Gesture.Smoke) != 0) clipL = "fat_handsleft_smoke";
+            else if ((g & Players.Gesture.Watch) != 0) procL = true;
+            if (!PlayArm(m.armAnimR, ref clipR)) procR |= clipR != null || (g & (Players.Gesture.Wave | Players.Gesture.Punch | Players.Gesture.Drink)) != 0;
+            if (!PlayArm(m.armAnimL, ref clipL)) procL |= (g & Players.Gesture.Smoke) != 0;
+
+            // our own bones start from the rest pose each frame unless an animation is moving them
             bool clipMoving = clipWalk && speed > 0.3f;
-            bool armsOurs = gesture != Players.Gesture.None || gestureBlend > 0f;
             foreach (var kv in m.rest)
             {
-                bool arm = kv.Key == m.shoulderL || kv.Key == m.shoulderR || kv.Key == m.armL || kv.Key == m.armR || kv.Key == m.handL || kv.Key == m.handR;
-                if (!clipMoving || kv.Key == m.head || (arm && armsOurs)) kv.Key.localRotation = kv.Value;
+                var t = kv.Key;
+                bool right = t == m.shoulderR || t == m.armR || t == m.handR, left = t == m.shoulderL || t == m.armL || t == m.handL;
+                if (right && clipR != null || left && clipL != null) continue;      // a gesture clip drives this arm
+                if (!clipMoving || t == m.head || right && procR || left && procL) t.localRotation = kv.Value;
             }
-            var right = transform.right;
-            if (sitting)
-            {
-                Bend(m.thighL, -85f, right); Bend(m.thighR, -85f, right); Bend(m.kneeL, 85f, right); Bend(m.kneeR, 85f, right);
-            }
+            var axis = transform.right;
+            if (sitting) Seat(m, clipR != null, clipL != null);
             else if (!clipWalk)
             {
                 float amt = Mathf.Clamp01(speed / 1.5f);
                 phase += dt * Mathf.Lerp(4f, 9f, Mathf.Clamp01(speed / 5f)) * (amt > 0.01f ? 1f : 0f);
                 float sw = Mathf.Sin(phase) * 30f * amt;
-                Bend(m.thighL, sw, right); Bend(m.thighR, -sw, right);
-                Bend(m.kneeL, Mathf.Max(0f, Mathf.Sin(phase)) * 45f * amt, right); Bend(m.kneeR, Mathf.Max(0f, -Mathf.Sin(phase)) * 45f * amt, right);
-                Bend(m.shoulderL, -sw * 0.7f, right); Bend(m.shoulderR, sw * 0.7f, right);
+                Bend(m.thighL, sw, axis); Bend(m.thighR, -sw, axis);
+                Bend(m.kneeL, Mathf.Max(0f, Mathf.Sin(phase)) * 45f * amt, axis); Bend(m.kneeR, Mathf.Max(0f, -Mathf.Sin(phase)) * 45f * amt, axis);
             }
-            Bend(m.head, Mathf.Clamp(pitch, -60f, 60f), right);
-            Gestures(m, pitch, dt);
-        }
-
-        // arm poses for what the player's hands are doing, aimed in world space (works for any body's bone axes)
-        void Gestures(Model m, float pitch, float dt)
-        {
-            var g = gesture;
-            gestureBlend = Mathf.MoveTowards(gestureBlend, g == Players.Gesture.None || g == Players.Gesture.Crouch ? 0f : 1f, dt * 6f);
-            var up = Vector3.up; var fwd = transform.forward; var right = transform.right;
-            var look = Quaternion.AngleAxis(Mathf.Clamp(pitch, -50f, 50f), right) * fwd; // arms follow where they look
-            float t = Time.time;
             if ((g & Players.Gesture.Crouch) != 0 && !sitting)
             {
-                Bend(m.thighL, -70f, right); Bend(m.thighR, -70f, right); Bend(m.kneeL, 110f, right); Bend(m.kneeR, 110f, right);
+                Bend(m.thighL, -70f, axis); Bend(m.thighR, -70f, axis); Bend(m.kneeL, 110f, axis); Bend(m.kneeR, 110f, axis);
             }
+            Bend(m.head, Mathf.Clamp(pitch, -60f, 60f), axis);
+            ProceduralArms(m, pitch, dt, procR, procL);
+        }
+
+        // play (or stop) a gesture clip on an arm layer; false if the game has no such clip loaded
+        static bool PlayArm(Animation a, ref string clip)
+        {
+            if (a == null) { clip = null; return false; }
+            if (clip == null) { if (a.isPlaying) a.Stop(); return true; }
+            if (a.GetClip(clip) == null)
+            {
+                var c = Character.Clip(clip);
+                if (c == null) { clip = null; return false; }
+                a.AddClip(c, clip);
+                a[clip].wrapMode = WrapMode.Loop;
+            }
+            if (!a.IsPlaying(clip)) a.CrossFade(clip, 0.15f);
+            return true;
+        }
+
+        // seated: the pose of the game's NPC drivers (hands on the wheel), head still free to look around
+        void Seat(Model m, bool armRBusy, bool armLBusy)
+        {
+            var pose = Character.SeatPose;
+            if (pose == null || m.skeleton == null)
+            {
+                var axis = transform.right;
+                Bend(m.thighL, -85f, axis); Bend(m.thighR, -85f, axis); Bend(m.kneeL, 85f, axis); Bend(m.kneeR, 85f, axis);
+                return;
+            }
+            foreach (var t in m.skeleton.GetComponentsInChildren<Transform>())
+            {
+                if (t == m.head || t.IsChildOf(m.head ?? m.skeleton) && m.head != null) continue;
+                if (armRBusy && m.collarR != null && t.IsChildOf(m.collarR) || armLBusy && m.collarL != null && t.IsChildOf(m.collarL)) continue;
+                Quaternion q; if (pose.TryGetValue(t.name, out q)) t.localRotation = q;
+            }
+            if (m.seatEyeHeight < 0f && m.head != null) m.seatEyeHeight = m.head.position.y - transform.position.y + 0.08f;
+        }
+
+        public float EyeHeight { get { return model == null ? 1.62f : sitting && model.seatEyeHeight > 0f ? model.seatEyeHeight : model.eyeHeight; } }
+        public Transform Head { get { return model != null && model.head != null ? model.head : transform; } }
+
+        // poses the game has no clip for (the finger, the watch, the other hand while carrying), aimed in world space
+        void ProceduralArms(Model m, float pitch, float dt, bool procR, bool procL)
+        {
+            var g = gesture;
+            gestureBlend = Mathf.MoveTowards(gestureBlend, procR || procL ? 1f : 0f, dt * 6f);
             if (gestureBlend <= 0.01f) return;
+            var up = Vector3.up; var fwd = transform.forward; var right = transform.right;
+            var look = Quaternion.AngleAxis(Mathf.Clamp(pitch, -50f, 50f), right) * fwd;
             float w = gestureBlend;
-            if ((g & Players.Gesture.Wave) != 0) { Aim(m.shoulderR, m.armR, up + right * 0.4f, w); Aim(m.armR, m.handR, up + right * Mathf.Sin(t * 9f) * 0.5f, w); }
-            else if ((g & Players.Gesture.Finger) != 0) { Aim(m.shoulderR, m.armR, look + up * 0.3f, w); Aim(m.armR, m.handR, up + look * 0.2f, w); }
-            else if ((g & Players.Gesture.Punch) != 0) { Aim(m.shoulderR, m.armR, look, w); Aim(m.armR, m.handR, look, w); }
-            else if ((g & (Players.Gesture.Drink | Players.Gesture.Smoke)) != 0 && m.head != null)
+            if (procR)
             {
-                float lift = (g & Players.Gesture.Smoke) != 0 ? 0.5f + 0.5f * Mathf.Sin(t * 1.3f) : 1f; // smoking: hand to the mouth and back
-                Aim(m.shoulderR, m.armR, fwd * 0.9f - up * 0.25f + right * 0.35f, w); // elbow out in front
-                if (m.armR != null) Aim(m.armR, m.handR, Vector3.Lerp(fwd - up * 0.5f, m.head.position + fwd * 0.1f - m.armR.position, lift), w); // hand to the mouth
+                if ((g & Players.Gesture.Finger) != 0) { Aim(m.shoulderR, m.armR, look + up * 0.3f, w); Aim(m.armR, m.handR, up + look * 0.2f, w); }
+                else if ((g & Players.Gesture.Wave) != 0) { Aim(m.shoulderR, m.armR, up + right * 0.4f, w); Aim(m.armR, m.handR, up + right * Mathf.Sin(Time.time * 9f) * 0.5f, w); }
+                else { Aim(m.shoulderR, m.armR, look - up * 0.4f + right * 0.1f, w); Aim(m.armR, m.handR, look, w); }
             }
-            else if ((g & Players.Gesture.Hold) != 0)
+            if (procL)
             {
-                Aim(m.shoulderR, m.armR, look - up * 0.4f + right * 0.1f, w); Aim(m.armR, m.handR, look, w);
-                Aim(m.shoulderL, m.armL, look - up * 0.4f - right * 0.1f, w); Aim(m.armL, m.handL, look, w);
+                if ((g & Players.Gesture.Watch) != 0) { Aim(m.shoulderL, m.armL, fwd * 0.3f - up, w); Aim(m.armL, m.handL, fwd + right * 0.6f + up * 0.3f, w); }
+                else { Aim(m.shoulderL, m.armL, look - up * 0.4f - right * 0.1f, w); Aim(m.armL, m.handL, look, w); }
             }
-            if ((g & Players.Gesture.Watch) != 0) { Aim(m.shoulderL, m.armL, fwd * 0.3f - up, w); Aim(m.armL, m.handL, fwd + right * 0.6f + up * 0.3f, w); }
         }
 
         // turn a bone so the direction to its child points along dir (blended by w)

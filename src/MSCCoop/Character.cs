@@ -41,7 +41,42 @@ namespace MSCCoop
         static Dictionary<string, Texture2D> textures;
         public static List<string> Shirts = new List<string>(), Pants = new List<string>(), Faces = new List<string>();
 
-        public static void ResetCatalog() { bodies = null; textures = null; }
+        public static void ResetCatalog() { bodies = null; textures = null; clips = null; seatPose = null; seatSearched = false; }
+
+        // the game's animation clips by name (NPC gestures etc.)
+        static Dictionary<string, AnimationClip> clips;
+        public static AnimationClip Clip(string name)
+        {
+            if (clips == null)
+            {
+                clips = new Dictionary<string, AnimationClip>();
+                foreach (var c in Resources.FindObjectsOfTypeAll<AnimationClip>()) if (c != null && !clips.ContainsKey(c.name)) clips[c.name] = c;
+            }
+            AnimationClip r; return clips.TryGetValue(name, out r) ? r : null;
+        }
+
+        // the sitting pose of an NPC driver: bone name -> local rotation
+        static Dictionary<string, Quaternion> seatPose; static bool seatSearched;
+        public static Dictionary<string, Quaternion> SeatPose
+        {
+            get
+            {
+                if (seatSearched) return seatPose;
+                seatSearched = true;
+                foreach (var t in Resources.FindObjectsOfTypeAll<Transform>())
+                {
+                    if (t == null || t.name != "Driver" || t.gameObject.hideFlags != HideFlags.None) continue;
+                    var sk = t.Find("skeleton");
+                    if (sk == null || sk.Find("pelvis") == null || t.Find("bodymesh") == null) continue;
+                    seatPose = new Dictionary<string, Quaternion>();
+                    foreach (var b in sk.GetComponentsInChildren<Transform>(true)) if (!seatPose.ContainsKey(b.name)) seatPose[b.name] = b.localRotation;
+                    Log.Info("seated pose from " + t.parent.name + "/" + t.name + " (" + seatPose.Count + " bones)");
+                    break;
+                }
+                if (seatPose == null) Log.Info("no NPC driver found for the seated pose");
+                return seatPose;
+            }
+        }
 
         public static List<Transform> Bodies
         {

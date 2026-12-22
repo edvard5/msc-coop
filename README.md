@@ -19,15 +19,17 @@ Steam and play in the same Finland.
 All players need the same mod version; the launcher takes care of that. *Remove mod* in the launcher takes it out
 again and puts back any `doorstop_config.ini` another mod had.
 
-## What it does (0.5)
+## What it does (0.6)
 
 - Steam lobby for up to 8 players: host, invite, join by code or from the friends list; version check.
 - Joining loads the host's world: the host's save files are sent over; the joiner's own save is backed up and
   restored afterwards (also after a crash, at the next start).
 - Players: real MSC characters (built at runtime from the game's own people), customizable live in F9 > Character
   (body, shirt, pants, face from the game's own textures, with a preview of yourself). Walk and stand animations,
-  head look, sitting in vehicles, crouching, and what your hands do (waving, the finger, drinking, smoking, punching,
-  carrying, checking the watch); moved with snapshot interpolation
+  head look, the seated pose of the game's NPC drivers in vehicles, crouching, and what your hands do, using the
+  game's own NPC gesture clips where it has them (waving, drinking, smoking, punching, carrying) and poses for the
+  rest (the finger, checking the watch); moved with snapshot interpolation
+- Voice: swearing, drunk talk, "yes" and the finger's line play from your character for the others (same line).
   timed by the sender's clock, so they move smoothly at any frame rate and through packet loss.
 - Vehicles: the player in the driver's seat simulates the vehicle and streams it at 25 Hz; the others play the
   stream back (cubic interpolation from position and velocity, brief extrapolation on loss). Players sitting in a

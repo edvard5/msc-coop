@@ -49,6 +49,7 @@ namespace MSCCoop
         public Items items;
         public Parts parts;
         public World world;
+        public Voice voice;
         public bool InGame { get; private set; }
 
         // game handles (valid in the GAME scene)
@@ -75,6 +76,7 @@ namespace MSCCoop
             items = gameObject.AddComponent<Items>();
             parts = gameObject.AddComponent<Parts>();
             world = gameObject.AddComponent<World>();
+            voice = gameObject.AddComponent<Voice>();
             gameObject.AddComponent<Dev>();
         }
 
@@ -117,6 +119,7 @@ namespace MSCCoop
             items.OnScene(InGame);
             parts.OnScene(InGame);
             world.OnScene(InGame);
+            voice.OnScene(InGame);
             players.OnScene(InGame);
         }
 
