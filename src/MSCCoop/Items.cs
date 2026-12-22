@@ -58,6 +58,7 @@ namespace MSCCoop
         }
 
         public int Count { get { return byId.Count; } }
+        public bool Holding { get { return held != null || (handEmpty != null && !handEmpty.Value); } }
 
         // ---------------- registry ----------------
         void Scan()

@@ -15,13 +15,49 @@ namespace MSCCoop
         float nextSend, nextLog;
         Core core;
 
+        readonly Dictionary<ulong, Appearance> looks = new Dictionary<ulong, Appearance>();
+        float nextLook;
+        public bool Preview;
+        public static byte TestGesture; // developer probes
+        RemotePlayer preview;
+
         void Start()
         {
             core = Core.I;
             core.net.On(Msg.PlayerState, OnState);
+            core.net.On(Msg.Appearance, (m, r) =>
+            {
+                var a = Appearance.Parse(r.ReadString());
+                looks[m.Id.m_SteamID] = a;
+                RemotePlayer rp;
+                if (remotes.TryGetValue(m.Id.m_SteamID, out rp) && rp != null) rp.SetAppearance(a);
+            });
+            Character.Changed += () => { nextLook = 0f; if (preview != null) preview.SetAppearance(Character.Local); };
         }
 
-        public void OnScene(bool inGame) { Clear(); }
+        void SendLook()
+        {
+            var w = core.net.Writer(Msg.Appearance); w.Write(Character.Local.Serialize()); core.net.SendAll(w, true);
+        }
+
+        // a copy of yourself standing in front of the camera while the character window is open
+        void UpdatePreview()
+        {
+            if (!Preview || !core.InGame || core.PlayerRoot == null)
+            {
+                if (preview != null) { Destroy(preview.gameObject); preview = null; }
+                return;
+            }
+            if (preview == null) preview = RemotePlayer.Create("You", core.net.Me.m_SteamID, Character.Local);
+            var s = LocalSnap();
+            var cam = core.PlayerCamera != null ? core.PlayerCamera : core.PlayerRoot;
+            var fwd = Vector3.ProjectOnPlane(cam.forward, Vector3.up).normalized;
+            s.pos += fwd * 2.2f; s.yaw = Quaternion.LookRotation(-fwd).eulerAngles.y; s.pitch = 0f; s.veh = -1;
+            s.gesture = TestGesture != 0 ? TestGesture : (byte)LocalGesture(); // shows your own gestures too
+            preview.Add(s, Time.realtimeSinceStartup);
+        }
+
+        public void OnScene(bool inGame) { Clear(); Character.ResetCatalog(); Preview = false; }
 
         public void Clear()
         {
@@ -37,9 +73,12 @@ namespace MSCCoop
 
         void Update()
         {
-            if (core == null || !core.InGame || core.PlayerRoot == null) return;
+            if (core == null) return;
+            UpdatePreview();
+            if (!core.InGame || core.PlayerRoot == null) return;
             if (Core.GhostTest && Time.frameCount % 3 == 0) Ghost();
             if (!core.net.InLobby) return;
+            if (Time.realtimeSinceStartup > nextLook) { nextLook = Time.realtimeSinceStartup + 15f; SendLook(); }
             if (Time.realtimeSinceStartup > nextLog)
             {
                 nextLog = Time.realtimeSinceStartup + 10f;
@@ -68,14 +107,59 @@ namespace MSCCoop
             return s;
         }
 
+        // what the local player's hands are doing: the game shows these as small first-person animations under the camera
+        [Flags] public enum Gesture : byte { None = 0, Wave = 1, Finger = 2, Drink = 4, Smoke = 8, Punch = 16, Hold = 32, Watch = 64, Crouch = 128 }
+        static readonly string[] GestureObjects = { "Hello", "MiddleFinger", "Drink", "Smoking", "Fist", "Lift", "Watch", "Hand Push", "Fuel" };
+        Animation[] gestureAnims; float standHeight;
+
+        Gesture LocalGesture()
+        {
+            var g = Gesture.None;
+            if (core.PlayerCamera != null && gestureAnims == null)
+            {
+                gestureAnims = new Animation[GestureObjects.Length];
+                for (int i = 0; i < GestureObjects.Length; i++)
+                {
+                    var t = core.PlayerCamera.Find(GestureObjects[i]);
+                    gestureAnims[i] = t != null ? t.GetComponentsInChildren<Animation>(true).FirstOrDefault() : null;
+                }
+            }
+            if (gestureAnims != null)
+                for (int i = 0; i < gestureAnims.Length; i++)
+                {
+                    var a = gestureAnims[i];
+                    if (a == null || !a.gameObject.activeInHierarchy) continue;
+                    switch (GestureObjects[i])
+                    {
+                        case "Hello": g |= Gesture.Wave; break;
+                        case "MiddleFinger": g |= Gesture.Finger; break;
+                        case "Drink": g |= Gesture.Drink; break;
+                        case "Smoking": g |= Gesture.Smoke; break;
+                        case "Fist": g |= Gesture.Punch; break;
+                        case "Watch": g |= Gesture.Watch; break;
+                        default: g |= Gesture.Hold; break; // lifting, pushing, fuel pistol
+                    }
+                }
+            if (core.items.Holding) g |= Gesture.Hold;
+            var cc = core.PlayerRoot.GetComponent<CharacterController>();
+            if (cc != null)
+            {
+                if (cc.height > standHeight) standHeight = cc.height;
+                if (cc.height < standHeight * 0.8f) g |= Gesture.Crouch;
+            }
+            return g;
+        }
+
         void SendState()
         {
             var s = LocalSnap();
+            s.gesture = (byte)LocalGesture();
             var w = core.net.Writer(Msg.PlayerState);
             w.Write(s.t);
             W(w, s.pos); w.Write(s.yaw); w.Write(s.pitch);
             w.Write(s.veh);
             if (s.veh >= 0) { W(w, s.lpos); w.Write(s.lyaw); }
+            w.Write(s.gesture);
             core.net.SendAll(w, false);
         }
 
@@ -83,7 +167,7 @@ namespace MSCCoop
         RemotePlayer ghost; float ghostStart = -1f; int shots;
         void Ghost()
         {
-            if (ghostStart < 0f) { ghostStart = Time.realtimeSinceStartup; ghost = RemotePlayer.Create("Ghost", 7); Log.Info("ghost spawned"); }
+            if (ghostStart < 0f) { ghostStart = Time.realtimeSinceStartup; ghost = RemotePlayer.Create("Ghost", 7, Character.Local); Log.Info("ghost spawned"); }
             var s = LocalSnap();
             var cam = core.PlayerCamera != null ? core.PlayerCamera : core.PlayerRoot;
             var fwd = Vector3.ProjectOnPlane(cam.forward, Vector3.up).normalized;
@@ -101,10 +185,12 @@ namespace MSCCoop
             if (!core.InGame) return;
             var s = new RemotePlayer.Snap { t = r.ReadSingle(), pos = R(r), yaw = r.ReadSingle(), pitch = r.ReadSingle(), veh = r.ReadSByte() };
             if (s.veh >= 0) { s.lpos = R(r); s.lyaw = r.ReadSingle(); }
+            s.gesture = r.ReadByte();
             RemotePlayer rp;
             if (!remotes.TryGetValue(m.Id.m_SteamID, out rp) || rp == null)
             {
-                rp = RemotePlayer.Create(m.Name, m.Id.m_SteamID);
+                Appearance a; looks.TryGetValue(m.Id.m_SteamID, out a);
+                rp = RemotePlayer.Create(m.Name, m.Id.m_SteamID, a);
                 remotes[m.Id.m_SteamID] = rp;
             }
             rp.Add(s, Time.realtimeSinceStartup);
@@ -116,29 +202,33 @@ namespace MSCCoop
 
     public class RemotePlayer : MonoBehaviour
     {
-        public struct Snap { public float t; public Vector3 pos; public float yaw, pitch; public sbyte veh; public Vector3 lpos; public float lyaw; }
+        public struct Snap { public float t; public Vector3 pos; public float yaw, pitch; public sbyte veh; public Vector3 lpos; public float lyaw; public byte gesture; }
 
         readonly List<Snap> buf = new List<Snap>();
         float offset; bool haveOffset; float interval = 0.05f, lastSender = -1f, jitter;
         Transform nameTag; TextMesh tagText;
         Model model;
+        ulong id; Appearance look;
+        readonly List<GameObject> bodyParts = new List<GameObject>();
         Vector3 lastPos; float speed, phase; bool sitting;
+        Players.Gesture gesture; float gestureBlend;
 
         // Body built from one of the game's own pedestrians (no assets shipped); simple figure if none is found.
         class Model
         {
-            public Transform head, thighL, thighR, kneeL, kneeR, shoulderL, shoulderR, armL, armR;
+            public Transform head, thighL, thighR, kneeL, kneeR, shoulderL, shoulderR, armL, armR, handL, handR;
             public readonly Dictionary<Transform, Quaternion> rest = new Dictionary<Transform, Quaternion>();
             public Animation anim; public string walk, idle;
             public float eyeHeight = 1.62f; // eyes above the feet when standing
+            public GameObject body;
         }
 
-        public static RemotePlayer Create(string name, ulong id)
+        public static RemotePlayer Create(string name, ulong id, Appearance look)
         {
             var root = new GameObject("MSCCoop_Player_" + name);
             var rp = root.AddComponent<RemotePlayer>();
-            try { rp.model = BuildModel(root.transform, id); } catch (Exception e) { Log.Error("BuildModel", e); }
-            if (rp.model == null) BuildSimple(root.transform, id);
+            rp.id = id; rp.look = look ?? new Appearance();
+            rp.BuildBody();
             var tagGo = new GameObject("tag");
             tagGo.transform.parent = root.transform;
             tagGo.transform.localPosition = new Vector3(0, 2.05f, 0);
@@ -150,15 +240,28 @@ namespace MSCCoop
             return rp;
         }
 
-        static Model BuildModel(Transform root, ulong id)
+        void BuildBody()
         {
-            var humans = GameObject.Find("HUMANS");
-            Transform walkers = humans != null ? humans.transform.Find("Randomizer/Walkers") : null;
-            var sources = new List<Transform>();
-            if (walkers != null)
-                for (int i = 0; i < walkers.childCount; i++) { var c = walkers.GetChild(i).Find("Pivot/Char"); if (c != null && c.Find("bodymesh") != null) sources.Add(c); }
+            foreach (var g in bodyParts) if (g != null) Destroy(g);
+            bodyParts.Clear(); model = null;
+            try { model = BuildModel(transform, id, look); } catch (Exception e) { Log.Error("BuildModel", e); }
+            if (model != null) bodyParts.Add(model.body);
+            else bodyParts.AddRange(BuildSimple(transform, id));
+        }
+
+        // a new look: same body only needs other textures, another body is rebuilt
+        public void SetAppearance(Appearance a)
+        {
+            var old = look; look = a ?? new Appearance();
+            if (model != null && model.body != null && old != null && old.SameBody(look)) Character.Dress(model.body, look);
+            else BuildBody();
+        }
+
+        static Model BuildModel(Transform root, ulong id, Appearance look)
+        {
+            var sources = Character.Bodies;
             if (sources.Count == 0) { Log.Info("no pedestrian model found, using a simple figure"); return null; }
-            var src = sources[(int)(id % (ulong)sources.Count)];
+            var src = sources.FirstOrDefault(b => Character.BodyName(b) == look.Body) ?? sources[(int)(id % (ulong)sources.Count)];
             var ch = (GameObject)UnityEngine.Object.Instantiate(src.gameObject);
             ch.name = "Char";
             foreach (var c in ch.GetComponentsInChildren<Component>(true))
@@ -170,11 +273,13 @@ namespace MSCCoop
             ch.transform.localRotation = Quaternion.Euler(0, 270f, 0);
             ch.SetActive(true);
             foreach (var smr in ch.GetComponentsInChildren<SkinnedMeshRenderer>(true)) { smr.updateWhenOffscreen = true; smr.gameObject.SetActive(true); }
+            Character.Dress(ch, look);
 
-            var m = new Model();
+            var m = new Model { body = ch };
             Func<string, Transform> F = n => Deep(ch.transform, n);
             m.head = F("HeadPivot"); m.thighL = F("thig_left"); m.thighR = F("thig_right"); m.kneeL = F("knee_left"); m.kneeR = F("knee_right");
             m.shoulderL = F("shoulder_left"); m.shoulderR = F("shoulder_right"); m.armL = F("arm_left"); m.armR = F("arm_right");
+            m.handL = F("hand_left"); m.handR = F("hand_right");
             var sk = ch.transform.Find("skeleton");
             m.anim = sk != null ? sk.GetComponent<Animation>() : null;
             var clips = new List<string>();
@@ -187,7 +292,14 @@ namespace MSCCoop
                 // rest pose = the standing clip, not whatever stride the pedestrian was in when copied
                 if (m.idle != null) { m.anim.Play(m.idle); m.anim.Sample(); }
             }
-            foreach (var t in new[] { m.head, m.thighL, m.thighR, m.kneeL, m.kneeR, m.shoulderL, m.shoulderR, m.armL, m.armR }) if (t != null) m.rest[t] = t.localRotation;
+            foreach (var t in new[] { m.head, m.thighL, m.thighR, m.kneeL, m.kneeR, m.shoulderL, m.shoulderR, m.armL, m.armR, m.handL, m.handR }) if (t != null) m.rest[t] = t.localRotation;
+            // bodies from other NPCs sit differently in their hierarchy: put the feet on the ground
+            var ankle = F("ankle_left"); var ankle2 = F("ankle_right");
+            if (ankle != null && ankle2 != null)
+            {
+                float foot = Mathf.Min(ankle.position.y, ankle2.position.y) - 0.07f - root.position.y;
+                if (Mathf.Abs(foot) > 0.03f && Mathf.Abs(foot) < 1.5f) ch.transform.position -= Vector3.up * foot;
+            }
             if (m.head != null) m.eyeHeight = m.head.position.y - root.position.y + 0.08f;
             Log.Info("player model from pedestrian " + src.parent.parent.name + ", clips: " + (clips.Count == 0 ? "none" : string.Join(", ", clips.ToArray())) + " walk=" + m.walk + " idle=" + m.idle);
             return m;
@@ -200,12 +312,13 @@ namespace MSCCoop
             return null;
         }
 
-        static void BuildSimple(Transform root, ulong id)
+        static GameObject[] BuildSimple(Transform root, ulong id)
         {
             var color = Hsv((id % 97) / 97f, 0.6f, 0.9f);
-            Prim(PrimitiveType.Capsule, root, new Vector3(0, 0.85f, 0), new Vector3(0.5f, 0.85f, 0.35f), color);
-            var head = Prim(PrimitiveType.Sphere, root, new Vector3(0, 1.62f, 0), Vector3.one * 0.26f, new Color(0.95f, 0.8f, 0.7f)).transform;
-            Prim(PrimitiveType.Cube, head, new Vector3(0, -0.05f, 0.5f), new Vector3(0.25f, 0.25f, 0.4f), new Color(0.9f, 0.7f, 0.6f));
+            var body = Prim(PrimitiveType.Capsule, root, new Vector3(0, 0.85f, 0), new Vector3(0.5f, 0.85f, 0.35f), color);
+            var head = Prim(PrimitiveType.Sphere, root, new Vector3(0, 1.62f, 0), Vector3.one * 0.26f, new Color(0.95f, 0.8f, 0.7f));
+            Prim(PrimitiveType.Cube, head.transform, new Vector3(0, -0.05f, 0.5f), new Vector3(0.25f, 0.25f, 0.4f), new Color(0.9f, 0.7f, 0.6f));
+            return new[] { body, head };
         }
 
         static Color Hsv(float h, float s, float v)
@@ -274,6 +387,8 @@ namespace MSCCoop
             // seated: pos is the driver's eye position; hang the body below it (sitting does not change the spine)
             transform.position = sitting ? pos - Vector3.up * (model != null ? model.eyeHeight : 1.62f) : pos;
             transform.rotation = Quaternion.Euler(0, yaw, 0);
+            gesture = (Players.Gesture)b.gesture;
+            if ((gesture & Players.Gesture.Crouch) != 0 && !sitting) transform.position -= Vector3.up * 0.35f;
             Animate(Mathf.Lerp(a.pitch, b.pitch, k), dt);
 
             var cam = Camera.main;
@@ -297,8 +412,14 @@ namespace MSCCoop
                 else m.anim.Stop();
             }
             // our own bones: start from the rest pose each frame, then bend in world space around the body's axes
+            // the walk clip moves the limbs while walking; standing still nothing does, so start every frame from the rest pose
+            bool clipMoving = clipWalk && speed > 0.3f;
+            bool armsOurs = gesture != Players.Gesture.None || gestureBlend > 0f;
             foreach (var kv in m.rest)
-                if (!clipWalk || kv.Key == m.head) kv.Key.localRotation = kv.Value;
+            {
+                bool arm = kv.Key == m.shoulderL || kv.Key == m.shoulderR || kv.Key == m.armL || kv.Key == m.armR || kv.Key == m.handL || kv.Key == m.handR;
+                if (!clipMoving || kv.Key == m.head || (arm && armsOurs)) kv.Key.localRotation = kv.Value;
+            }
             var right = transform.right;
             if (sitting)
             {
@@ -314,6 +435,48 @@ namespace MSCCoop
                 Bend(m.shoulderL, -sw * 0.7f, right); Bend(m.shoulderR, sw * 0.7f, right);
             }
             Bend(m.head, Mathf.Clamp(pitch, -60f, 60f), right);
+            Gestures(m, pitch, dt);
+        }
+
+        // arm poses for what the player's hands are doing, aimed in world space (works for any body's bone axes)
+        void Gestures(Model m, float pitch, float dt)
+        {
+            var g = gesture;
+            gestureBlend = Mathf.MoveTowards(gestureBlend, g == Players.Gesture.None || g == Players.Gesture.Crouch ? 0f : 1f, dt * 6f);
+            var up = Vector3.up; var fwd = transform.forward; var right = transform.right;
+            var look = Quaternion.AngleAxis(Mathf.Clamp(pitch, -50f, 50f), right) * fwd; // arms follow where they look
+            float t = Time.time;
+            if ((g & Players.Gesture.Crouch) != 0 && !sitting)
+            {
+                Bend(m.thighL, -70f, right); Bend(m.thighR, -70f, right); Bend(m.kneeL, 110f, right); Bend(m.kneeR, 110f, right);
+            }
+            if (gestureBlend <= 0.01f) return;
+            float w = gestureBlend;
+            if ((g & Players.Gesture.Wave) != 0) { Aim(m.shoulderR, m.armR, up + right * 0.4f, w); Aim(m.armR, m.handR, up + right * Mathf.Sin(t * 9f) * 0.5f, w); }
+            else if ((g & Players.Gesture.Finger) != 0) { Aim(m.shoulderR, m.armR, look + up * 0.3f, w); Aim(m.armR, m.handR, up + look * 0.2f, w); }
+            else if ((g & Players.Gesture.Punch) != 0) { Aim(m.shoulderR, m.armR, look, w); Aim(m.armR, m.handR, look, w); }
+            else if ((g & (Players.Gesture.Drink | Players.Gesture.Smoke)) != 0 && m.head != null)
+            {
+                float lift = (g & Players.Gesture.Smoke) != 0 ? 0.5f + 0.5f * Mathf.Sin(t * 1.3f) : 1f; // smoking: hand to the mouth and back
+                Aim(m.shoulderR, m.armR, fwd * 0.9f - up * 0.25f + right * 0.35f, w); // elbow out in front
+                if (m.armR != null) Aim(m.armR, m.handR, Vector3.Lerp(fwd - up * 0.5f, m.head.position + fwd * 0.1f - m.armR.position, lift), w); // hand to the mouth
+            }
+            else if ((g & Players.Gesture.Hold) != 0)
+            {
+                Aim(m.shoulderR, m.armR, look - up * 0.4f + right * 0.1f, w); Aim(m.armR, m.handR, look, w);
+                Aim(m.shoulderL, m.armL, look - up * 0.4f - right * 0.1f, w); Aim(m.armL, m.handL, look, w);
+            }
+            if ((g & Players.Gesture.Watch) != 0) { Aim(m.shoulderL, m.armL, fwd * 0.3f - up, w); Aim(m.armL, m.handL, fwd + right * 0.6f + up * 0.3f, w); }
+        }
+
+        // turn a bone so the direction to its child points along dir (blended by w)
+        static void Aim(Transform bone, Transform child, Vector3 dir, float w)
+        {
+            if (bone == null || child == null || dir.sqrMagnitude < 1e-6f) return;
+            var cur = child.position - bone.position;
+            if (cur.sqrMagnitude < 1e-6f) return;
+            var target = Quaternion.FromToRotation(cur, dir.normalized) * bone.rotation;
+            bone.rotation = Quaternion.Slerp(bone.rotation, target, w);
         }
 
         static void Bend(Transform t, float deg, Vector3 axis) { if (t != null) t.rotation = Quaternion.AngleAxis(deg, axis) * t.rotation; }

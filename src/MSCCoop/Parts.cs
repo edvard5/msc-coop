@@ -16,6 +16,7 @@ namespace MSCCoop
         readonly Dictionary<int, PlayMakerFSM> assemblers = new Dictionary<int, PlayMakerFSM>();
         readonly Dictionary<int, PlayMakerFSM> removers = new Dictionary<int, PlayMakerFSM>(); // keyed by the part's object id
         readonly HashSet<PlayMakerFSM> replaying = new HashSet<PlayMakerFSM>();
+        readonly Dictionary<int, PlayMakerFSM> bolts = new Dictionary<int, PlayMakerFSM>();
         Core core;
         float setupAt = -1f;
         public bool Ready { get; private set; }
@@ -25,11 +26,12 @@ namespace MSCCoop
             core = Core.I;
             core.net.On(Msg.PartAssemble, OnAssemble);
             core.net.On(Msg.PartRemove, OnRemove);
+            core.net.On(Msg.BoltStep, OnBolt);
         }
 
         public void OnScene(bool inGame)
         {
-            assemblers.Clear(); removers.Clear(); replaying.Clear(); Ready = false;
+            assemblers.Clear(); removers.Clear(); replaying.Clear(); bolts.Clear(); Ready = false;
             setupAt = inGame ? Time.realtimeSinceStartup + 6f : -1f; // after the save has spawned and placed the parts
         }
 
@@ -40,7 +42,7 @@ namespace MSCCoop
 
         void Setup()
         {
-            int a = 0, rm = 0, failed = 0;
+            int a = 0, rm = 0, b = 0, failed = 0;
             foreach (var fsm in Resources.FindObjectsOfTypeAll<PlayMakerFSM>())
             {
                 if (fsm.gameObject.hideFlags != HideFlags.None || fsm.transform.root.name == "PLAYER") continue;
@@ -49,11 +51,12 @@ namespace MSCCoop
                 {
                     if (n == "Assembly" || n == "Assemble") { if (HookAssemble(fsm)) a++; else failed++; }
                     else if (n == "Removal") { if (HookRemove(fsm)) rm++; else failed++; }
+                    else if (n == "Screw") { if (HookBolt(fsm)) b++; else failed++; }
                 }
                 catch (Exception e) { failed++; Log.Info("part fsm " + Ids.KeyOf(fsm.transform) + "/" + n + ": " + e.Message); }
             }
             Ready = true;
-            Log.Info("parts: " + a + " mount points, " + rm + " removable parts hooked" + (failed > 0 ? ", " + failed + " skipped" : ""));
+            Log.Info("parts: " + a + " mount points, " + rm + " removable parts, " + b + " bolts hooked" + (failed > 0 ? ", " + failed + " skipped" : ""));
         }
 
         bool HookAssemble(PlayMakerFSM fsm)
@@ -86,6 +89,40 @@ namespace MSCCoop
             FsmUtil.AddGlobalTransition(fsm, FsmUtil.AddEvent(fsm, RemoveEvent), target);
             FsmUtil.Insert(fsm, target, () => Removed(id, fsm), 0);
             return true;
+        }
+
+        // bolts: every step of tightening/loosening is the FSM entering a "Screw..." / "Unscrew..." state
+        bool HookBolt(PlayMakerFSM fsm)
+        {
+            fsm.Fsm.InitData();
+            var steps = fsm.FsmStates.Select(st => st.Name).Where(n => n.StartsWith("Screw") || n.StartsWith("Unscrew")).ToList();
+            if (steps.Count == 0) return false;
+            int id = Ids.Of(fsm.transform, "Screw");
+            if (bolts.ContainsKey(id)) return false;
+            bolts[id] = fsm;
+            for (int i = 0; i < steps.Count; i++)
+            {
+                byte step = (byte)i; string state = steps[i];
+                FsmUtil.AddGlobalTransition(fsm, FsmUtil.AddEvent(fsm, "MSCCOOP_" + state.ToUpper()), state);
+                FsmUtil.Insert(fsm, state, () => BoltTurned(id, fsm, step, state), 0);
+            }
+            return true;
+        }
+
+        void BoltTurned(int id, PlayMakerFSM fsm, byte step, string state)
+        {
+            if (replaying.Remove(fsm) || !core.net.InLobby) return;
+            var w = core.net.Writer(Msg.BoltStep); w.Write(id); w.Write(state); core.net.SendAll(w, true);
+        }
+
+        void OnBolt(Member m, BinaryReader r)
+        {
+            int id = r.ReadInt32(); string state = r.ReadString();
+            PlayMakerFSM fsm;
+            if (!bolts.TryGetValue(id, out fsm) || fsm == null) { Log.Info("bolt from " + m.Name + ": unknown bolt " + id); return; }
+            replaying.Add(fsm);
+            if (!fsm.enabled) fsm.enabled = true;
+            FsmUtil.Fire(fsm, "MSCCOOP_" + state.ToUpper());
         }
 
         // ---------------- local -> network ----------------

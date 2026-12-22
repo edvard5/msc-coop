@@ -166,6 +166,7 @@ namespace MSCCoop
         void SetUi(bool on)
         {
             showUi = on;
+            if (!on) { charPanel = false; players.Preview = false; }
             if (on)
             {
                 // stop mouse look while the window is open
@@ -196,9 +197,38 @@ namespace MSCCoop
             GUI.Label(new Rect(10, Screen.height - 24, 400, 22), s);
         }
 
+        bool charPanel;
+
+        void DrawCharacter()
+        {
+            if (!InGame) { GUILayout.Label("Load into the game to change your character (it uses the game's own clothes)."); if (GUILayout.Button("Back")) charPanel = false; return; }
+            players.Preview = true;
+            GUILayout.Label("Your character (others see it right away; you see the copy in front of you).");
+            GUILayout.Label("The game has one human body; the bodies differ in little more than clothes and face.");
+            var a = Character.Local;
+            Row("Body", a.Body); Row("Shirt", a.Shirt); Row("Pants", a.Pants); Row("Face", a.Face);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Random")) Character.Randomize();
+            if (GUILayout.Button("Default")) { a.Body = a.Shirt = a.Pants = a.Face = ""; Character.Save(); }
+            if (GUILayout.Button("Back")) { charPanel = false; players.Preview = false; }
+            GUILayout.EndHorizontal();
+        }
+
+        void Row(string slot, string value)
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(slot, GUILayout.Width(50));
+            if (GUILayout.Button("<", GUILayout.Width(30))) Character.Step(slot, -1);
+            GUILayout.Label(Character.Show(value), GUILayout.Width(220));
+            if (GUILayout.Button(">", GUILayout.Width(30))) Character.Step(slot, 1);
+            GUILayout.EndHorizontal();
+        }
+
         void DrawWindow(int id)
         {
+            if (charPanel) { DrawCharacter(); GUI.DragWindow(); return; }
             GUILayout.Label(net.Status);
+            if (GUILayout.Button("Character...")) charPanel = true;
             if (save.Progress != "") GUILayout.Label(save.Progress);
             if (!net.SteamReady) { GUILayout.Label("Waiting for Steam..."); GUI.DragWindow(); return; }
 

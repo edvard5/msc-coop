@@ -19,13 +19,15 @@ Steam and play in the same Finland.
 All players need the same mod version; the launcher takes care of that. *Remove mod* in the launcher takes it out
 again and puts back any `doorstop_config.ini` another mod had.
 
-## What it does (0.4)
+## What it does (0.5)
 
 - Steam lobby for up to 8 players: host, invite, join by code or from the friends list; version check.
 - Joining loads the host's world: the host's save files are sent over; the joiner's own save is backed up and
   restored afterwards (also after a crash, at the next start).
-- Players: real MSC characters (built at runtime from the game's own pedestrians, so each player looks different),
-  with the game's walk and stand animations, head look and a sitting pose in vehicles; moved with snapshot interpolation
+- Players: real MSC characters (built at runtime from the game's own people), customizable live in F9 > Character
+  (body, shirt, pants, face from the game's own textures, with a preview of yourself). Walk and stand animations,
+  head look, sitting in vehicles, crouching, and what your hands do (waving, the finger, drinking, smoking, punching,
+  carrying, checking the watch); moved with snapshot interpolation
   timed by the sender's clock, so they move smoothly at any frame rate and through packet loss.
 - Vehicles: the player in the driver's seat simulates the vehicle and streams it at 25 Hz; the others play the
   stream back (cubic interpolation from position and velocity, brief extrapolation on loss). Players sitting in a
@@ -33,8 +35,8 @@ again and puts back any `doorstop_config.ini` another mod had.
 - Items: every loose item has one owner who simulates it; the others play it back smoothly and put it down exactly
   where it came to rest. Picking something up (or knocking it over nearby) makes you the owner. A joining player gets
   the current item positions from the host.
-- Car parts: attaching a part to its place and detaching it happen on everyone's game (the game's own
-  assembly/removal FSMs are driven through the same steps).
+- Car parts: attaching a part to its place, detaching it and tightening/loosening its bolts happen on everyone's
+  game (the game's own assembly, removal and bolt FSMs are driven through the same steps).
 - Time of day and weather follow the host.
 - Remotely driven vehicles: engine sound from the driver's rpm/throttle, spinning and steering wheels, the
   tractor's front loader arm.
@@ -45,9 +47,8 @@ again and puts back any `doorstop_config.ini` another mod had.
 ## Planned
 
 - Items bought, eaten or spawned during the session
-- Bolts (tightness) and wiring; doors, lights, radio
+- Wiring; doors, lights, radio
 - Shops, jobs; the state of parts changed since the host's last save
-- Character customization (shirt, pants, face from the game's own textures)
 - Engine and wheel sound / visuals on remotely driven vehicles
 
 ## Developer mode
