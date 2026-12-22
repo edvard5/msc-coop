@@ -19,7 +19,7 @@ Steam and play in the same Finland.
 All players need the same mod version; the launcher takes care of that. *Remove mod* in the launcher takes it out
 again and puts back any `doorstop_config.ini` another mod had.
 
-## What it does (0.8)
+## What it does (0.8.1)
 
 - Steam lobby for up to 8 players: host, invite, join by code or from the friends list; version check.
 - Joining loads the host's world: the host's save files are sent over; the joiner's own save is backed up and
@@ -43,6 +43,8 @@ again and puts back any `doorstop_config.ini` another mod had.
 - NPCs, jobs, fires and the radio (grandma, police, strawberry field, house jobs, fireplaces, grills, garbage barrel,
   house fire, radio stations) run as on the host: every state they enter on the host is forced on the others;
   what a joining player clicks on them still goes through.
+- Pedestrians and traffic (highway cars, police, bus, NPC cars) are where they are on the host, for anything within
+  400 m of another player.
 - Sleeping: when anyone sleeps, the time moves for everyone.
 - Joining in the middle of a game: the host saves first, so the joiner gets the world as it is right now.
 - Time of day and weather follow the host.
@@ -62,7 +64,7 @@ again and puts back any `doorstop_config.ini` another mod had.
 ## Planned
 
 - Items bought, eaten or spawned during the session
-- NPC positions (traffic, pedestrians walk their own routes on each machine)
+- Items bought or spawned during the session (new objects only exist on the machine that made them)
 - Engine and wheel sound / visuals on remotely driven vehicles
 
 ## Developer mode

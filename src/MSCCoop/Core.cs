@@ -52,6 +52,7 @@ namespace MSCCoop
         public Voice voice;
         public Interact interact;
         public VoiceChat voiceChat;
+        public Npcs npcs;
         public bool InGame { get; private set; }
 
         // game handles (valid in the GAME scene)
@@ -81,6 +82,7 @@ namespace MSCCoop
             voice = gameObject.AddComponent<Voice>();
             interact = gameObject.AddComponent<Interact>();
             voiceChat = gameObject.AddComponent<VoiceChat>();
+            npcs = gameObject.AddComponent<Npcs>();
             gameObject.AddComponent<Dev>();
         }
 
@@ -125,6 +127,7 @@ namespace MSCCoop
             world.OnScene(InGame);
             voice.OnScene(InGame);
             interact.OnScene(InGame);
+            npcs.OnScene(InGame);
             players.OnScene(InGame);
         }
 
