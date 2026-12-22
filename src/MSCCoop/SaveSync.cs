@@ -102,6 +102,11 @@ namespace MSCCoop
             try
             {
                 if (!File.Exists(Marker)) return;
+                // keep the shared world (as our game last saved it) before putting our own save back
+                var keep = Path.Combine(Dir, "MSCCoop_last_coop_world");
+                Directory.CreateDirectory(keep);
+                foreach (var f in Files) { var p = Path.Combine(Dir, f); if (File.Exists(p)) File.Copy(p, Path.Combine(keep, f), true); }
+                File.WriteAllText(Path.Combine(keep, "saved_at.txt"), DateTime.Now.ToString("u"));
                 foreach (var f in Files)
                 {
                     var src = Path.Combine(BackupDir, f); var dst = Path.Combine(Dir, f);
@@ -114,6 +119,27 @@ namespace MSCCoop
         }
 
         // ---------------- host ----------------
+        float nextAutosave = -1f;
+        public void SaveNow(string why)
+        {
+            if (!core.InGame) return;
+            try
+            {
+                PlayMakerFSM.BroadcastEvent("SAVEGAME");
+                core.Chat("* game saved (" + why + ")");
+                Log.Info("saved: " + why);
+            }
+            catch (Exception e) { Log.Error("SaveNow", e); }
+        }
+
+        // while hosting, the shared world is saved every 10 minutes
+        public void Tick()
+        {
+            if (!core.InGame || !core.net.InLobby || !core.net.IsHost) { nextAutosave = -1f; return; }
+            if (nextAutosave < 0f) nextAutosave = Time.realtimeSinceStartup + 600f;
+            else if (Time.realtimeSinceStartup > nextAutosave) { nextAutosave = Time.realtimeSinceStartup + 600f; SaveNow("autosave"); }
+        }
+
         // in the game: save first (the same SAVEGAME event the game uses), so the joiner gets the world as it is now.
         // The previous save is kept in MSCCoop_host_save_before_join in case anything goes wrong.
         System.Collections.IEnumerator SaveThenSend(Member to)
@@ -157,6 +183,7 @@ namespace MSCCoop
 
         public void Update()
         {
+            Tick();
             if (outbox.Count > 0)
             {
                 var c = outbox.Dequeue();

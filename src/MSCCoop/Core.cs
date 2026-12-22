@@ -239,6 +239,7 @@ namespace MSCCoop
         {
             if (charPanel) { DrawCharacter(); GUI.DragWindow(); return; }
             GUILayout.Label(net.Status);
+            if (InGame && (!net.InLobby || net.IsHost) && GUILayout.Button("Save now" + (net.InLobby ? " (the shared world; autosaves every 10 min)" : ""))) save.SaveNow("saved from F9");
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Character...")) charPanel = true;
             bool vc = GUILayout.Toggle(VoiceChat.Enabled, " Voice chat"), ptt = GUILayout.Toggle(VoiceChat.PushToTalk, " Push to talk (V)");

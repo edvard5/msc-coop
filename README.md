@@ -47,6 +47,8 @@ again and puts back any `doorstop_config.ini` another mod had.
   400 m of another player.
 - Sleeping: when anyone sleeps, the time moves for everyone.
 - Joining in the middle of a game: the host saves first, so the joiner gets the world as it is right now.
+- Saving: the host's game saves the shared world every 10 minutes and with "Save now" in F9. A joining player's PC
+  keeps a copy of the shared world in its save folder (MSCCoop_last_coop_world) before putting its own save back.
 - Time of day and weather follow the host.
 - Remotely driven vehicles: engine sound from the driver's rpm/throttle, spinning and steering wheels, the
   tractor's front loader arm.
