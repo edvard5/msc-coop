@@ -36,7 +36,10 @@ again and puts back any `doorstop_config.ini` another mod had.
 - Car parts: attaching a part to its place and detaching it happen on everyone's game (the game's own
   assembly/removal FSMs are driven through the same steps).
 - Time of day and weather follow the host.
-- Remotely driven vehicles: engine sound from the driver's rpm/throttle, spinning and steering wheels.
+- Remotely driven vehicles: engine sound from the driver's rpm/throttle, spinning and steering wheels, the
+  tractor's front loader arm.
+- Vehicles nobody drives (pushed, lifted with the loader, towed, rolling) are simulated by the player they move near
+  and come to rest at the same spot for everyone; a joining player gets the host's vehicle positions.
 - Chat in the F9 window.
 
 ## Planned

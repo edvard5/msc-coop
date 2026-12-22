@@ -27,6 +27,8 @@ namespace MSCCoop
             public Drivetrain dt;
             public Wheel[] wheels; public float[] wheelRot; public Vector3[] wheelLast;
             public bool dtWasEnabled;
+            public bool streaming; public float stillSince;          // we simulate it and send it (driving it, or it moved near us)
+            public Transform[] joints; public Quaternion[] jointRot; public bool haveJoints; // front loader arm etc.
             // remote control
             public ulong driver;
             public float lastRecv;
@@ -36,6 +38,10 @@ namespace MSCCoop
             public float offset, interval = SendInterval, lastSender = -1f, jitter; public bool haveOffset;
             public Snap last;
         }
+        // moving parts of a vehicle that the driver controls (the tractor's front loader)
+        static readonly string[] JointPaths = { "Frontloader/ArmPivot", "Frontloader/ArmPivot/Arm", "Frontloader/ArmPivot/Arm/LoaderPivot", "Frontloader/ArmPivot/Arm/LoaderPivot/Loader" };
+        float sceneStart;
+
         struct Snap { public float t; public Vector3 pos, vel, ang; public Quaternion rot; public float rpm, throttle, steer; public int gear; }
 
         readonly List<Veh> vehs = new List<Veh>();
@@ -47,14 +53,24 @@ namespace MSCCoop
         {
             core = Core.I;
             core.net.On(Msg.VehicleState, OnState);
-            core.net.On(Msg.VehicleRelease, (m, r) => { int i = r.ReadSByte(); var v = Get_(i); if (v != null && v.driver == m.Id.m_SteamID) Release(v, true); });
+            core.net.On(Msg.VehicleRelease, (m, r) =>
+            {
+                int i = r.ReadSByte(); var pos = Players.R(r); var rot = new Quaternion(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                var v = Get_(i);
+                ReadJoints(r, v);
+                if (v == null || v.driver != m.Id.m_SteamID) return;
+                v.tr.position = pos; v.tr.rotation = rot; ApplyJoints(v, 1f);
+                Release(v, false); // came to rest at the same spot as on their screen
+                if (v.rb != null && !v.rb.isKinematic) { v.rb.velocity = Vector3.zero; v.rb.angularVelocity = Vector3.zero; v.rb.Sleep(); }
+            });
+            core.net.On(Msg.VehicleSnap, OnSnapshot);
         }
 
         float nextFind;
 
         public void OnScene(bool inGame)
         {
-            vehs.Clear(); drivingIndex = -1; nextFind = 0f;
+            vehs.Clear(); drivingIndex = -1; nextFind = 0f; sceneStart = Time.realtimeSinceStartup;
             if (inGame) FindMissing();
         }
 
@@ -67,7 +83,9 @@ namespace MSCCoop
                 var go = GameObject.Find(Names[i]);
                 if (go == null) continue;
                 var wh = go.GetComponentsInChildren<Wheel>(true);
-                vehs.Add(new Veh { index = i, tr = go.transform, rb = go.GetComponent<Rigidbody>(), dt = go.GetComponent<Drivetrain>(), wheels = wh, wheelRot = new float[wh.Length], wheelLast = new Vector3[wh.Length] });
+                var joints = JointPaths.Select(pth => go.transform.Find(pth)).Where(t => t != null).ToArray();
+                vehs.Add(new Veh { index = i, tr = go.transform, rb = go.GetComponent<Rigidbody>(), dt = go.GetComponent<Drivetrain>(), wheels = wh, wheelRot = new float[wh.Length], wheelLast = new Vector3[wh.Length],
+                                   joints = joints, jointRot = new Quaternion[joints.Length] });
                 Log.Info("vehicle found: " + Names[i]);
             }
         }
@@ -96,20 +114,63 @@ namespace MSCCoop
                 int now = LocalDrivingIndex();
                 if (now != drivingIndex)
                 {
-                    if (drivingIndex >= 0 && core.net.InLobby) { var w = core.net.Writer(Msg.VehicleRelease); w.Write((sbyte)drivingIndex); core.net.SendAll(w, true); }
                     drivingIndex = now;
                     if (now >= 0) { var v = Get_(now); if (v != null && v.held) Release(v, false); Log.Info("driving " + Names[now]); }
                 }
-                if (drivingIndex >= 0 && core.net.InLobby && Time.realtimeSinceStartup >= nextSend)
-                {
-                    nextSend = Time.realtimeSinceStartup + SendInterval;
-                    var v = Get_(drivingIndex);
-                    if (v != null && v.rb != null) SendState(v);
-                }
                 float t = Time.realtimeSinceStartup;
-                foreach (var v in vehs) if (v.held && t - v.lastRecv > 2f) Release(v, true); // driver went quiet
+                bool canClaim = core.net.InLobby && t - sceneStart > 15f && core.PlayerRoot != null;
+                foreach (var v in vehs)
+                {
+                    if (v.rb == null) continue;
+                    bool driving = v.index == drivingIndex, moving = Moving(v);
+                    if (driving) v.streaming = true;
+                    // nobody drives it but it moves here (pushed, lifted, towed, rolling): our physics result is the one to show
+                    else if (canClaim && !v.held && !v.streaming && moving && (v.tr.position - core.PlayerRoot.position).sqrMagnitude < 40f * 40f)
+                    { v.streaming = true; Log.Info("taking over " + Names[v.index] + " (moving near us)"); }
+                    if (v.streaming && !driving)
+                    {
+                        if (moving) v.stillSince = t;
+                        else if (t - v.stillSince > 1f) { v.streaming = false; SendRest(v); }
+                    }
+                }
+                if (core.net.InLobby && t >= nextSend)
+                {
+                    nextSend = t + SendInterval;
+                    foreach (var v in vehs) if (v.streaming && v.rb != null) SendState(v);
+                }
+                foreach (var v in vehs) if (v.held && t - v.lastRecv > 2f) Release(v, true); // sender went quiet
             }
             catch (Exception e) { Log.Error("Vehicles.FixedUpdate", e); }
+        }
+
+        static bool Moving(Veh v)
+        {
+            return !v.rb.isKinematic && !v.rb.IsSleeping() && (v.rb.velocity.sqrMagnitude > 0.04f || v.rb.angularVelocity.sqrMagnitude > 0.04f);
+        }
+
+        void SendRest(Veh v)
+        {
+            var w = core.net.Writer(Msg.VehicleRelease);
+            w.Write((sbyte)v.index); Players.W(w, v.rb.position); var q = v.rb.rotation; w.Write(q.x); w.Write(q.y); w.Write(q.z); w.Write(q.w);
+            WriteJoints(w, v);
+            core.net.SendAll(w, true);
+        }
+
+        static void WriteJoints(BinaryWriter w, Veh v)
+        {
+            w.Write((byte)v.joints.Length);
+            foreach (var j in v.joints) { var q = j.localRotation; w.Write(q.x); w.Write(q.y); w.Write(q.z); w.Write(q.w); }
+        }
+
+        static void ReadJoints(BinaryReader r, Veh v)
+        {
+            int n = r.ReadByte();
+            for (int i = 0; i < n; i++)
+            {
+                var q = new Quaternion(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                if (v != null && i < v.jointRot.Length) v.jointRot[i] = q;
+            }
+            if (v != null && n > 0) v.haveJoints = true;
         }
 
         int LocalDrivingIndex()
@@ -130,6 +191,7 @@ namespace MSCCoop
             w.Write(v.dt != null ? v.dt.rpm : 0f); w.Write((sbyte)(v.dt != null ? v.dt.gear : 0));
             w.Write(v.dt != null ? v.dt.throttle : 0f);
             w.Write(v.wheels.Length > 0 ? v.wheels.Max(x => Mathf.Abs(x.steering) > 0.001f ? x.steering : 0f) + v.wheels.Min(x => Mathf.Abs(x.steering) > 0.001f ? x.steering : 0f) : 0f);
+            WriteJoints(w, v);
             core.net.SendAll(w, false);
         }
 
@@ -141,7 +203,9 @@ namespace MSCCoop
             s.rot = new Quaternion(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
             s.vel = Players.R(r); s.ang = Players.R(r); s.rpm = r.ReadSingle(); s.gear = r.ReadSByte(); s.throttle = r.ReadSingle(); s.steer = r.ReadSingle();
             var v = Get_(index);
+            ReadJoints(r, index == drivingIndex ? null : v);
             if (v == null || v.rb == null || index == drivingIndex) return; // we drive it ourselves
+            if (v.streaming) { v.streaming = false; Log.Info(m.Name + " took over " + Names[index]); } // they simulate it now
             float now = Time.realtimeSinceStartup;
             if (v.driver != m.Id.m_SteamID) { v.buf.Clear(); v.haveOffset = false; v.lastSender = -1f; v.driver = m.Id.m_SteamID; }
             if (v.lastSender >= 0f)
@@ -163,7 +227,7 @@ namespace MSCCoop
                 // pause it and feed it the driver's rpm/throttle so the engine sound plays
                 if (v.dt != null) { v.dtWasEnabled = v.dt.enabled; v.dt.enabled = false; }
                 for (int i = 0; i < v.wheels.Length; i++) v.wheelLast[i] = v.wheels[i].transform.position;
-                Log.Info(m.Name + " drives " + Names[index]);
+                Log.Info(m.Name + " moves " + Names[index]);
             }
         }
 
@@ -211,6 +275,37 @@ namespace MSCCoop
             }
         }
 
+        static void ApplyJoints(Veh v, float k)
+        {
+            if (!v.haveJoints) return;
+            for (int i = 0; i < v.joints.Length; i++) if (v.joints[i] != null) v.joints[i].localRotation = Quaternion.Slerp(v.joints[i].localRotation, v.jointRot[i], k);
+        }
+
+        // where every vehicle nobody drives is right now (sent to a player who joins)
+        public void SendSnapshot(Steamworks.CSteamID to)
+        {
+            var list = vehs.Where(v => v.rb != null && v.index != drivingIndex && !v.held).ToList();
+            var w = core.net.Writer(Msg.VehicleSnap);
+            w.Write((byte)list.Count);
+            foreach (var v in list) { w.Write((sbyte)v.index); Players.W(w, v.rb.position); var q = v.rb.rotation; w.Write(q.x); w.Write(q.y); w.Write(q.z); w.Write(q.w); WriteJoints(w, v); }
+            core.net.SendTo(to, w, true);
+        }
+
+        void OnSnapshot(Member m, BinaryReader r)
+        {
+            if (!m.IsHost) return;
+            int n = r.ReadByte();
+            for (int k = 0; k < n; k++)
+            {
+                int i = r.ReadSByte(); var pos = Players.R(r); var rot = new Quaternion(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                var v = Get_(i); ReadJoints(r, v);
+                if (v == null || v.rb == null || i == drivingIndex || v.held) continue;
+                v.tr.position = pos; v.tr.rotation = rot; ApplyJoints(v, 1f);
+                if (!v.rb.isKinematic) { v.rb.velocity = Vector3.zero; v.rb.angularVelocity = Vector3.zero; v.rb.Sleep(); }
+            }
+            Log.Info("vehicle positions from host: " + n);
+        }
+
         // wheels: spin from the ground speed at each wheel and steer like the driver's (after the game's own Wheel.Update)
         void LateUpdate()
         {
@@ -218,6 +313,7 @@ namespace MSCCoop
             foreach (var v in vehs)
             {
                 if (!v.held || v.buf.Count == 0) continue;
+                ApplyJoints(v, 1f - Mathf.Exp(-15f * dt)); // the arm follows the driver's
                 float steer = v.buf[v.buf.Count - 1].steer;
                 for (int i = 0; i < v.wheels.Length; i++)
                 {

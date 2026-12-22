@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace MSCCoop
 {
-    public enum Msg : byte { Hello = 1, PlayerState = 2, Chat = 3, VehicleState = 4, VehicleRelease = 5, SaveRequest = 6, SaveChunk = 7, ItemState = 8, ItemRest = 9, ItemClaim = 10, ItemSnapRequest = 11, ItemSnap = 12, WorldState = 13, PartAssemble = 14, PartRemove = 15 }
+    public enum Msg : byte { Hello = 1, PlayerState = 2, Chat = 3, VehicleState = 4, VehicleRelease = 5, SaveRequest = 6, SaveChunk = 7, ItemState = 8, ItemRest = 9, ItemClaim = 10, ItemSnapRequest = 11, ItemSnap = 12, WorldState = 13, PartAssemble = 14, PartRemove = 15, VehicleSnap = 16 }
 
     public class Member
     {

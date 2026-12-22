@@ -45,7 +45,7 @@ namespace MSCCoop
             core.net.On(Msg.ItemState, OnState);
             core.net.On(Msg.ItemRest, OnRest);
             core.net.On(Msg.ItemClaim, OnClaim);
-            core.net.On(Msg.ItemSnapRequest, (m, r) => { if (core.net.IsHost) SendSnapshot(m.Id); });
+            core.net.On(Msg.ItemSnapRequest, (m, r) => { if (core.net.IsHost) { SendSnapshot(m.Id); core.vehicles.SendSnapshot(m.Id); } });
             core.net.On(Msg.ItemSnap, OnSnapshot);
         }
 
