@@ -19,7 +19,7 @@ Steam and play in the same Finland.
 All players need the same mod version; the launcher takes care of that. *Remove mod* in the launcher takes it out
 again and puts back any `doorstop_config.ini` another mod had.
 
-## What it does (0.6)
+## What it does (0.7)
 
 - Steam lobby for up to 8 players: host, invite, join by code or from the friends list; version check.
 - Joining loads the host's world: the host's save files are sent over; the joiner's own save is backed up and
@@ -44,13 +44,20 @@ again and puts back any `doorstop_config.ini` another mod had.
   tractor's front loader arm.
 - Vehicles nobody drives (pushed, lifted with the loader, towed, rolling) are simulated by the player they move near
   and come to rest at the same spot for everyone; a joining player gets the host's vehicle positions.
+- Everything you use: switches, dashboard buttons and knobs, turn signals, wipers, lights, car and house doors,
+  the handbrake, shop counters, the post office, lottery, video poker, opening part boxes... Every state an object
+  enters because someone pressed something is replayed on the others' copy of that object (about 400 objects).
+  Things that act on the player themselves (getting into a car, sleeping, eating's effect) and on-screen menus stay
+  local.
+- Items that are eaten, drunk or used up disappear for everyone. Money is shared.
+- Proximity voice chat (Steam voice), from the speaker's character; open mic or push-to-talk (V), in F9.
 - Chat in the F9 window.
 
 ## Planned
 
 - Items bought, eaten or spawned during the session
-- Wiring; doors, lights, radio
-- Shops, jobs; the state of parts changed since the host's last save
+- The ignition key (held, not clicked), wiring, the radio's station
+- Jobs and NPCs (grandma, police, strawberry field), fires, sleeping; the state of parts changed since the host's last save
 - Engine and wheel sound / visuals on remotely driven vehicles
 
 ## Developer mode

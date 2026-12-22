@@ -50,6 +50,8 @@ namespace MSCCoop
         public Parts parts;
         public World world;
         public Voice voice;
+        public Interact interact;
+        public VoiceChat voiceChat;
         public bool InGame { get; private set; }
 
         // game handles (valid in the GAME scene)
@@ -77,6 +79,8 @@ namespace MSCCoop
             parts = gameObject.AddComponent<Parts>();
             world = gameObject.AddComponent<World>();
             voice = gameObject.AddComponent<Voice>();
+            interact = gameObject.AddComponent<Interact>();
+            voiceChat = gameObject.AddComponent<VoiceChat>();
             gameObject.AddComponent<Dev>();
         }
 
@@ -120,6 +124,7 @@ namespace MSCCoop
             parts.OnScene(InGame);
             world.OnScene(InGame);
             voice.OnScene(InGame);
+            interact.OnScene(InGame);
             players.OnScene(InGame);
         }
 
@@ -231,7 +236,11 @@ namespace MSCCoop
         {
             if (charPanel) { DrawCharacter(); GUI.DragWindow(); return; }
             GUILayout.Label(net.Status);
+            GUILayout.BeginHorizontal();
             if (GUILayout.Button("Character...")) charPanel = true;
+            bool vc = GUILayout.Toggle(VoiceChat.Enabled, " Voice chat"), ptt = GUILayout.Toggle(VoiceChat.PushToTalk, " Push to talk (V)");
+            if (vc != VoiceChat.Enabled || ptt != VoiceChat.PushToTalk) { VoiceChat.Enabled = vc; VoiceChat.PushToTalk = ptt; VoiceChat.Save(); }
+            GUILayout.EndHorizontal();
             if (save.Progress != "") GUILayout.Label(save.Progress);
             if (!net.SteamReady) { GUILayout.Label("Waiting for Steam..."); GUI.DragWindow(); return; }
 

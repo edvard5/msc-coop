@@ -15,13 +15,33 @@ namespace MSCCoop
         float nextSend, nextFind;
         int lastCloud = int.MinValue, lastType = int.MinValue;
 
+        FsmFloat money; float lastMoney = float.NaN;
+
         void Start()
         {
             core = Core.I;
             core.net.On(Msg.WorldState, OnState);
+            // money is shared: every change goes out as the new amount (buying the same thing twice in sync stays consistent)
+            core.net.On(Msg.Money, (m, r) =>
+            {
+                float v = r.ReadSingle();
+                if (!core.InGame || money == null) return;
+                money.Value = v; lastMoney = v;
+            });
         }
 
-        public void OnScene(bool inGame) { sun = weather = null; nextFind = 0f; lastCloud = lastType = int.MinValue; }
+        void LateUpdate()
+        {
+            if (core == null || !core.InGame) return;
+            if (money == null) { money = FsmVariables.GlobalVariables.FindFsmFloat("PlayerMoney"); if (money == null) return; lastMoney = money.Value; }
+            if (money.Value != lastMoney)
+            {
+                lastMoney = money.Value;
+                if (core.net.InLobby) { var w = core.net.Writer(Msg.Money); w.Write(lastMoney); core.net.SendAll(w, true); }
+            }
+        }
+
+        public void OnScene(bool inGame) { money = null; lastMoney = float.NaN; sun = weather = null; nextFind = 0f; lastCloud = lastType = int.MinValue; }
 
         bool Find()
         {

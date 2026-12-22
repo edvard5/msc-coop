@@ -28,6 +28,7 @@ namespace MSCCoop
             public float lastRecv;
             public Interp interp = new Interp();
             public Vector3 lastVel, lastAng;
+            public GameObject go; public bool gone;
         }
 
         readonly Dictionary<int, Item> byId = new Dictionary<int, Item>();
@@ -47,6 +48,12 @@ namespace MSCCoop
             core.net.On(Msg.ItemClaim, OnClaim);
             core.net.On(Msg.ItemSnapRequest, (m, r) => { if (core.net.IsHost) { SendSnapshot(m.Id); core.vehicles.SendSnapshot(m.Id); } });
             core.net.On(Msg.ItemSnap, OnSnapshot);
+            core.net.On(Msg.ItemGone, (m, r) =>
+            {
+                Item it; if (!byId.TryGetValue(r.ReadInt32(), out it) || it.gone) return;
+                it.gone = true;
+                if (it.go != null) { Log.Info(m.Name + " used up " + it.go.name); Destroy(it.go); }
+            });
         }
 
         public void OnScene(bool inGame)
@@ -70,11 +77,18 @@ namespace MSCCoop
                 int id = Ids.Of(rb.gameObject); // a part detached later keeps the id it got while attached
                 Item old;
                 if (byId.TryGetValue(id, out old)) { if (old.rb != null) continue; byRb.Remove(old.rb); } // same object, new rigidbody (re-detached)
-                var it = new Item { id = id, rb = rb, tr = rb.transform, owner = old != null ? old.owner : HostId() };
+                var it = new Item { id = id, rb = rb, tr = rb.transform, go = rb.gameObject, owner = old != null ? old.owner : HostId() };
                 byId[id] = it; byRb[rb] = it; added++;
             }
-            // rigidbodies the game destroyed (part bolted on, item eaten): forget the rigidbody, keep the id
+            // rigidbodies the game destroyed (part bolted on): forget the rigidbody, keep the id
             foreach (var k in byRb.Keys.Where(k => k == null).ToList()) byRb.Remove(k);
+            // the whole object is gone (eaten, drunk, used up, burnt): it goes for everyone
+            foreach (var it in byId.Values)
+                if (!it.gone && it.go == null && !ReferenceEquals(it.go, null))
+                {
+                    it.gone = true;
+                    if (core.net.InLobby) { var w = core.net.Writer(Msg.ItemGone); w.Write(it.id); core.net.SendAll(w, true); }
+                }
             if (added > 0) Log.Info("items registered: +" + added + " = " + byId.Count);
         }
 
