@@ -39,6 +39,7 @@ namespace MSCCoop
         FsmBool handEmpty; FsmGameObject handObject;
         Item held;
         bool snapshotAsked;
+        int statSent, statRecv, statUnknown; float nextStats; readonly HashSet<int> unknownSeen = new HashSet<int>();
 
         void Start()
         {
@@ -122,6 +123,13 @@ namespace MSCCoop
                     core.net.SendTo(core.net.HostId, core.net.Writer(Msg.ItemSnapRequest), true);
                 }
                 TrackHand();
+                if (now > nextStats)
+                {
+                    nextStats = now + 10f;
+                    Log.Info("items: " + byId.Count + " known, I own " + byId.Values.Count(i => i.owner == Me) + ", playing back " + byId.Values.Count(i => i.following) +
+                             "; last 10 s: sent " + statSent + ", received " + statRecv + ", for unknown items " + statUnknown + (held != null ? "; holding " + Ids.KeyFor(held.id) : ""));
+                    statSent = statRecv = statUnknown = 0;
+                }
                 AutoClaim(now);
                 if (now >= nextSend) { nextSend = now + SendInterval; SendOwned(); }
                 foreach (var it in byId.Values)
@@ -167,6 +175,7 @@ namespace MSCCoop
                 if (it.owner == Me || it.following || it.rb == null || it.rb.isKinematic || it.rb.IsSleeping()) continue;
                 if (it.rb.velocity.sqrMagnitude < 0.25f) continue;
                 if ((it.tr.position - me).sqrMagnitude > 20f * 20f || Installed(it)) continue;
+                if ((it.tr.position - me).magnitude > core.players.NearestRemote(it.tr.position)) continue; // they are closer: their bump
                 Claim(it);
             }
         }
@@ -205,6 +214,7 @@ namespace MSCCoop
                 {
                     var it = batch[i + k];
                     w.Write(it.id); Players.W(w, it.rb.position); WQ(w, it.rb.rotation); Players.W(w, it.rb.velocity); Players.W(w, it.rb.angularVelocity);
+                    statSent++;
                 }
                 core.net.SendAll(w, false);
             }
@@ -227,7 +237,13 @@ namespace MSCCoop
             {
                 int id = r.ReadInt32(); var pos = Players.R(r); var rot = RQ(r); var vel = Players.R(r); var ang = Players.R(r);
                 Item it;
-                if (!byId.TryGetValue(id, out it) || it.rb == null) continue;
+                statRecv++;
+                if (!byId.TryGetValue(id, out it) || it.rb == null)
+                {
+                    statUnknown++;
+                    if (unknownSeen.Add(id)) Log.Info("update from " + m.Name + " for an item we don't have (id " + id + ")" + (it != null ? " - its rigidbody is gone here: " + Ids.KeyFor(id) : ""));
+                    continue;
+                }
                 if (it.owner != m.Id.m_SteamID) { if (held == it) continue; it.owner = m.Id.m_SteamID; } // missed their claim
                 if (Installed(it)) continue;
                 if (!it.following)
@@ -299,7 +315,7 @@ namespace MSCCoop
                 var w = core.net.Writer(Msg.ItemSnap);
                 int n = Math.Min(200, list.Count - i);
                 w.Write((short)n);
-                for (int k = 0; k < n; k++) { var it = list[i + k]; w.Write(it.id); Players.W(w, it.tr.position); WQ(w, it.tr.rotation); }
+                for (int k = 0; k < n; k++) { var it = list[i + k]; w.Write(it.id); Players.W(w, it.tr.position); WQ(w, it.tr.rotation); w.Write(Ids.KeyFor(it.id)); }
                 core.net.SendTo(to, w, true);
             }
             Log.Info("item snapshot sent: " + list.Count);
@@ -309,11 +325,13 @@ namespace MSCCoop
         {
             if (!core.InGame || !m.IsHost) return;
             int n = r.ReadInt16(), applied = 0, missing = 0;
+            var theirs = new HashSet<int>();
             for (int k = 0; k < n; k++)
             {
-                int id = r.ReadInt32(); var pos = Players.R(r); var rot = RQ(r);
+                int id = r.ReadInt32(); var pos = Players.R(r); var rot = RQ(r); string key = r.ReadString();
+                theirs.Add(id);
                 Item it;
-                if (!byId.TryGetValue(id, out it) || it.rb == null) { missing++; continue; }
+                if (!byId.TryGetValue(id, out it) || it.rb == null) { missing++; if (missing <= 20) Log.Info("  host has, we don't: " + key); continue; }
                 if (Installed(it) || it == held) continue;
                 if ((it.tr.position - pos).sqrMagnitude < 0.0001f) continue;
                 it.tr.position = pos; it.tr.rotation = rot;
@@ -321,6 +339,9 @@ namespace MSCCoop
                 applied++;
             }
             Log.Info("item snapshot from host: moved " + applied + ", unknown " + missing + " of " + n);
+            int ours = 0;
+            foreach (var it in byId.Values)
+                if (!theirs.Contains(it.id) && it.rb != null && !Installed(it) && ++ours <= 20) Log.Info("  we have, host didn't send: " + Ids.KeyFor(it.id));
         }
 
         static void WQ(BinaryWriter w, Quaternion q) { w.Write(q.x); w.Write(q.y); w.Write(q.z); w.Write(q.w); }

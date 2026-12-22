@@ -178,8 +178,10 @@ namespace MSCCoop
     {
         static readonly Dictionary<GameObject, int> ids = new Dictionary<GameObject, int>();
         static readonly Dictionary<int, GameObject> objs = new Dictionary<int, GameObject>();
+        static readonly Dictionary<int, string> keys = new Dictionary<int, string>();
+        public static string KeyFor(int id) { string k; return keys.TryGetValue(id, out k) ? k : "?"; }
 
-        public static void Clear() { ids.Clear(); objs.Clear(); }
+        public static void Clear() { ids.Clear(); objs.Clear(); keys.Clear(); }
 
         public static int Of(GameObject g)
         {
@@ -188,7 +190,7 @@ namespace MSCCoop
             string key = KeyOf(g.transform);
             id = Fnv(key);
             for (int n = 1; objs.ContainsKey(id) && objs[id] != g; n++) id = Fnv(key + "#" + n);
-            ids[g] = id; objs[id] = g;
+            ids[g] = id; objs[id] = g; keys[id] = key;
             return id;
         }
 

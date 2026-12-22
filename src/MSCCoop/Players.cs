@@ -196,6 +196,14 @@ namespace MSCCoop
             rp.Add(s, Time.realtimeSinceStartup);
         }
 
+        // distance from p to the nearest other player (infinite if none)
+        public float NearestRemote(Vector3 p)
+        {
+            float best = float.PositiveInfinity;
+            foreach (var r in remotes.Values) if (r != null) best = Mathf.Min(best, (r.transform.position - p).magnitude);
+            return best;
+        }
+
         public Transform HeadOf(ulong id) { RemotePlayer rp; return remotes.TryGetValue(id, out rp) && rp != null ? rp.Head : null; }
 
         internal static void W(BinaryWriter w, Vector3 v) { w.Write(v.x); w.Write(v.y); w.Write(v.z); }
@@ -288,13 +296,20 @@ namespace MSCCoop
             if (m.collarL != null) m.armAnimL = m.collarL.GetComponent<Animation>() ?? m.collarL.gameObject.AddComponent<Animation>();
             if (m.collarR != null) m.armAnimR = m.collarR.GetComponent<Animation>() ?? m.collarR.gameObject.AddComponent<Animation>();
             var sk = ch.transform.Find("skeleton");
-            m.anim = sk != null ? sk.GetComponent<Animation>() : null;
+            m.anim = sk != null ? sk.GetComponent<Animation>() ?? sk.gameObject.AddComponent<Animation>() : null;
             var clips = new List<string>();
             if (m.anim != null)
             {
+                // bodies from seated or working NPCs (passengers, granny at the table...) rest in their own pose and have no
+                // walk: every body gets the pedestrians' walk and stand clips (same skeleton)
+                m.anim.Stop();
+                foreach (var cn in new[] { "fat_walk", "fat_standing" })
+                    if (m.anim.GetClip(cn) == null) { var c = Character.Clip(cn); if (c != null) m.anim.AddClip(c, cn); }
                 foreach (AnimationState st in m.anim) clips.Add(st.name);
-                m.walk = clips.FirstOrDefault(c => c.ToLower().Contains("walk"));
-                m.idle = clips.FirstOrDefault(c => c.ToLower().Contains("idle") || c.ToLower().Contains("stand"));
+                m.walk = m.anim.GetClip("fat_walk") != null ? "fat_walk" : clips.FirstOrDefault(c => c.ToLower().Contains("walk"));
+                m.idle = m.anim.GetClip("fat_standing") != null ? "fat_standing" : clips.FirstOrDefault(c => c.ToLower().Contains("idle") || c.ToLower().Contains("stand"));
+                if (m.walk != null) m.anim[m.walk].wrapMode = WrapMode.Loop;
+                if (m.idle != null) m.anim[m.idle].wrapMode = WrapMode.Loop;
                 foreach (var a in ch.GetComponentsInChildren<Animation>(true)) if (a != m.anim) a.Stop(); // arm layers: we play the game's gesture clips on them
                 // rest pose = the standing clip, not whatever stride the pedestrian was in when copied
                 if (m.idle != null) { m.anim.Play(m.idle); m.anim.Sample(); }

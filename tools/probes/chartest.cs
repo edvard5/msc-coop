@@ -21,6 +21,6 @@ public class CharTest : MonoBehaviour
         else if (step % 2 == 1) { Application.CaptureScreenshot("_MSCCoop_shot_" + (step / 2) + ".png"); Probe.L("shot " + (step / 2) + " look " + Character.Local.Serialize()); }
         else { Character.Step("Body", 1); Character.Step("Shirt", 5); Character.Step("Face", 1); }
         step++; next = Time.realtimeSinceStartup + 1.5f;
-        if (step > 14) { Probe.L("done"); Core.I.players.Preview = false; Character.Local.Body = Character.Local.Shirt = Character.Local.Pants = Character.Local.Face = ""; Character.Save(); Destroy(gameObject); }
+        if (step > 24) { Probe.L("done"); Core.I.players.Preview = false; Character.Local.Body = Character.Local.Shirt = Character.Local.Pants = Character.Local.Face = ""; Character.Save(); Destroy(gameObject); }
     }
 }

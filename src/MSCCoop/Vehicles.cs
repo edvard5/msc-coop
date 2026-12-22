@@ -29,6 +29,7 @@ namespace MSCCoop
             public bool dtWasEnabled;
             public bool streaming; public float stillSince;          // we simulate it and send it (driving it, or it moved near us)
             public Transform[] joints; public Quaternion[] jointRot; public bool haveJoints; // front loader arm etc.
+            public GameObject driveTrigger; public ulong remoteDriver; public float remoteDriverUntil; // occupancy
             // remote control
             public ulong driver;
             public float lastRecv;
@@ -84,14 +85,15 @@ namespace MSCCoop
                 if (go == null) continue;
                 var wh = go.GetComponentsInChildren<Wheel>(true);
                 var joints = JointPaths.Select(pth => go.transform.Find(pth)).Where(t => t != null).ToArray();
+                var dtrig = go.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "DriveTrigger");
                 vehs.Add(new Veh { index = i, tr = go.transform, rb = go.GetComponent<Rigidbody>(), dt = go.GetComponent<Drivetrain>(), wheels = wh, wheelRot = new float[wh.Length], wheelLast = new Vector3[wh.Length],
-                                   joints = joints, jointRot = new Quaternion[joints.Length] });
-                Log.Info("vehicle found: " + Names[i]);
+                                   joints = joints, jointRot = new Quaternion[joints.Length], driveTrigger = dtrig != null ? dtrig.gameObject : null });
+                Log.Info("vehicle found: " + Names[i] + (dtrig != null ? "" : " (no DriveTrigger: can't block a second driver)"));
             }
         }
 
         public void Clear() { foreach (var v in vehs) if (v.held) Release(v, false); }
-        public void OnMemberLeft(CSteamID id) { foreach (var v in vehs) if (v.driver == id.m_SteamID) Release(v, true); }
+        public void OnMemberLeft(CSteamID id) { foreach (var v in vehs) { if (v.driver == id.m_SteamID) Release(v, true); if (v.remoteDriver == id.m_SteamID) v.remoteDriver = 0; } }
 
         Veh Get_(int index) { foreach (var v in vehs) if (v.index == index) return v; return null; }
         public bool IsVehicleRoot(Transform root) { foreach (var v in vehs) if (v.tr == root) return true; return Array.IndexOf(Names, root.name) >= 0; }
@@ -125,7 +127,8 @@ namespace MSCCoop
                     bool driving = v.index == drivingIndex, moving = Moving(v);
                     if (driving) v.streaming = true;
                     // nobody drives it but it moves here (pushed, lifted, towed, rolling): our physics result is the one to show
-                    else if (canClaim && !v.held && !v.streaming && moving && (v.tr.position - core.PlayerRoot.position).sqrMagnitude < 40f * 40f)
+                    else if (canClaim && !v.held && !v.streaming && moving && v.remoteDriver == 0 && (v.tr.position - core.PlayerRoot.position).sqrMagnitude < 40f * 40f
+                             && (v.tr.position - core.PlayerRoot.position).magnitude < core.players.NearestRemote(v.tr.position)) // the closest player moved it
                     { v.streaming = true; Log.Info("taking over " + Names[v.index] + " (moving near us)"); }
                     if (v.streaming && !driving)
                     {
@@ -139,6 +142,16 @@ namespace MSCCoop
                     foreach (var v in vehs) if (v.streaming && v.rb != null) SendState(v);
                 }
                 foreach (var v in vehs) if (v.held && t - v.lastRecv > 2f) Release(v, true); // sender went quiet
+                // someone else is in the driver's seat: you can't get in to drive it as well
+                foreach (var v in vehs)
+                {
+                    if (v.remoteDriver != 0 && t > v.remoteDriverUntil) { v.remoteDriver = 0; Log.Info(Names[v.index] + " is free"); }
+                    if (v.driveTrigger != null)
+                    {
+                        bool block = v.remoteDriver != 0 && v.index != drivingIndex;
+                        if (block == v.driveTrigger.activeSelf) v.driveTrigger.SetActive(!block);
+                    }
+                }
             }
             catch (Exception e) { Log.Error("Vehicles.FixedUpdate", e); }
         }
@@ -192,6 +205,7 @@ namespace MSCCoop
             w.Write(v.dt != null ? v.dt.throttle : 0f);
             w.Write(v.wheels.Length > 0 ? v.wheels.Max(x => Mathf.Abs(x.steering) > 0.001f ? x.steering : 0f) + v.wheels.Min(x => Mathf.Abs(x.steering) > 0.001f ? x.steering : 0f) : 0f);
             WriteJoints(w, v);
+            w.Write(v.index == drivingIndex);
             core.net.SendAll(w, false);
         }
 
@@ -204,6 +218,12 @@ namespace MSCCoop
             s.vel = Players.R(r); s.ang = Players.R(r); s.rpm = r.ReadSingle(); s.gear = r.ReadSByte(); s.throttle = r.ReadSingle(); s.steer = r.ReadSingle();
             var v = Get_(index);
             ReadJoints(r, index == drivingIndex ? null : v);
+            bool theyDrive = r.ReadBoolean();
+            if (v != null && theyDrive)
+            {
+                if (v.remoteDriver != m.Id.m_SteamID) Log.Info(m.Name + " is driving " + Names[index]);
+                v.remoteDriver = m.Id.m_SteamID; v.remoteDriverUntil = Time.realtimeSinceStartup + 1.5f;
+            }
             if (v == null || v.rb == null || index == drivingIndex) return; // we drive it ourselves
             if (v.streaming) { v.streaming = false; Log.Info(m.Name + " took over " + Names[index]); } // they simulate it now
             float now = Time.realtimeSinceStartup;
