@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace MSCCoop
 {
-    public enum Msg : byte { Hello = 1, PlayerState = 2, Chat = 3, VehicleState = 4, VehicleRelease = 5, SaveRequest = 6, SaveChunk = 7, ItemState = 8, ItemRest = 9, ItemClaim = 10, ItemSnapRequest = 11, ItemSnap = 12 }
+    public enum Msg : byte { Hello = 1, PlayerState = 2, Chat = 3, VehicleState = 4, VehicleRelease = 5, SaveRequest = 6, SaveChunk = 7, ItemState = 8, ItemRest = 9, ItemClaim = 10, ItemSnapRequest = 11, ItemSnap = 12, WorldState = 13, PartAssemble = 14, PartRemove = 15 }
 
     public class Member
     {
@@ -232,17 +232,23 @@ namespace MSCCoop
                 if (m == null && InLobbyNow(from)) { RefreshMembers(); m = Find(from); }
                 if (m == null || m.IsMe || read == 0) continue;
                 m.recv++;
-                try
-                {
-                    using (var r = new BinaryReader(new MemoryStream(buf, 0, (int)read)))
-                    {
-                        var type = (Msg)r.ReadByte();
-                        Action<Member, BinaryReader> h;
-                        if (handlers.TryGetValue(type, out h)) h(m, r);
-                    }
-                }
-                catch (Exception e) { Log.Error("packet from " + m.Name, e); }
+                Dev.Packet(false, m.Name, buf, (int)read);
+                Dispatch(m, buf, (int)read);
             }
+        }
+
+        public void Dispatch(Member m, byte[] data, int len)
+        {
+            try
+            {
+                using (var r = new BinaryReader(new MemoryStream(data, 0, len)))
+                {
+                    var type = (Msg)r.ReadByte();
+                    Action<Member, BinaryReader> h;
+                    if (handlers.TryGetValue(type, out h)) h(m, r);
+                }
+            }
+            catch (Exception e) { Log.Error("packet from " + m.Name, e); }
         }
 
         public BinaryWriter Writer(Msg type)
@@ -258,6 +264,7 @@ namespace MSCCoop
             var ms = (MemoryStream)w.BaseStream;
             var data = ms.GetBuffer(); uint len = (uint)ms.Length;
             var mode = reliable ? EP2PSend.k_EP2PSendReliable : EP2PSend.k_EP2PSendUnreliableNoDelay;
+            Dev.Packet(true, "all", data, (int)len);
             foreach (var m in Members)
                 if (!m.IsMe && SteamNetworking.SendP2PPacket(m.Id, data, len, mode, Channel)) m.sent++;
         }
@@ -265,6 +272,7 @@ namespace MSCCoop
         public void SendTo(CSteamID to, BinaryWriter w, bool reliable)
         {
             var ms = (MemoryStream)w.BaseStream;
+            Dev.Packet(true, to.m_SteamID.ToString(), ms.GetBuffer(), (int)ms.Length);
             SteamNetworking.SendP2PPacket(to, ms.GetBuffer(), (uint)ms.Length, reliable ? EP2PSend.k_EP2PSendReliable : EP2PSend.k_EP2PSendUnreliableNoDelay, Channel);
         }
 

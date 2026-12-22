@@ -1,0 +1,183 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using HutongGames.PlayMaker;
+using UnityEngine;
+
+namespace MSCCoop
+{
+    // Car parts: attaching a part to its trigger ("Assembly"/"Assemble" FSMs on the mount points) and detaching it
+    // ("Removal" FSM on the part) run on everyone's game. Each FSM is hooked; when it fires locally we tell the
+    // others, who drive their own copy of the same FSM through the same state.
+    public class Parts : MonoBehaviour
+    {
+        const string AssembleEvent = "MSCCOOP_ASSEMBLE", RemoveEvent = "MSCCOOP_REMOVE";
+        readonly Dictionary<int, PlayMakerFSM> assemblers = new Dictionary<int, PlayMakerFSM>();
+        readonly Dictionary<int, PlayMakerFSM> removers = new Dictionary<int, PlayMakerFSM>(); // keyed by the part's object id
+        readonly HashSet<PlayMakerFSM> replaying = new HashSet<PlayMakerFSM>();
+        Core core;
+        float setupAt = -1f;
+        public bool Ready { get; private set; }
+
+        void Start()
+        {
+            core = Core.I;
+            core.net.On(Msg.PartAssemble, OnAssemble);
+            core.net.On(Msg.PartRemove, OnRemove);
+        }
+
+        public void OnScene(bool inGame)
+        {
+            assemblers.Clear(); removers.Clear(); replaying.Clear(); Ready = false;
+            setupAt = inGame ? Time.realtimeSinceStartup + 6f : -1f; // after the save has spawned and placed the parts
+        }
+
+        void Update()
+        {
+            if (setupAt > 0f && Time.realtimeSinceStartup > setupAt) { setupAt = -1f; try { Setup(); } catch (Exception e) { Log.Error("Parts.Setup", e); } }
+        }
+
+        void Setup()
+        {
+            int a = 0, rm = 0, failed = 0;
+            foreach (var fsm in Resources.FindObjectsOfTypeAll<PlayMakerFSM>())
+            {
+                if (fsm.gameObject.hideFlags != HideFlags.None || fsm.transform.root.name == "PLAYER") continue;
+                string n = fsm.FsmName;
+                try
+                {
+                    if (n == "Assembly" || n == "Assemble") { if (HookAssemble(fsm)) a++; else failed++; }
+                    else if (n == "Removal") { if (HookRemove(fsm)) rm++; else failed++; }
+                }
+                catch (Exception e) { failed++; Log.Info("part fsm " + Ids.KeyOf(fsm.transform) + "/" + n + ": " + e.Message); }
+            }
+            Ready = true;
+            Log.Info("parts: " + a + " mount points, " + rm + " removable parts hooked" + (failed > 0 ? ", " + failed + " skipped" : ""));
+        }
+
+        bool HookAssemble(PlayMakerFSM fsm)
+        {
+            fsm.Fsm.InitData();
+            var first = fsm.FsmStates.Length > 0 ? fsm.FsmStates[0] : null;
+            var tr = first != null ? first.Transitions.FirstOrDefault(t => t.EventName.Contains("ASSEMBL")) : null;
+            var states = fsm.FsmStates.Where(s => s.Name.ToLower().Contains("assemble")).Select(s => s.Name).ToList();
+            string target = tr != null ? tr.ToState : states.FirstOrDefault();
+            if (target == null || fsm.FsmVariables.FindFsmGameObject("Part") == null) return false;
+            if (!states.Contains(target)) states.Add(target);
+            int id = Ids.Of(fsm.transform, fsm.FsmName);
+            if (assemblers.ContainsKey(id)) return false;
+            assemblers[id] = fsm;
+            FsmUtil.AddGlobalTransition(fsm, FsmUtil.AddEvent(fsm, AssembleEvent), target);
+            foreach (var s in states.Distinct()) FsmUtil.Insert(fsm, s, () => Assembled(id, fsm), 0);
+            return true;
+        }
+
+        bool HookRemove(PlayMakerFSM fsm)
+        {
+            fsm.Fsm.InitData();
+            var first = fsm.FsmStates.Length > 0 ? fsm.FsmStates[0] : null;
+            var tr = first != null ? first.Transitions.FirstOrDefault(t => t.EventName.Contains("REMOV")) : null;
+            string target = tr != null ? tr.ToState : (fsm.FsmStates.Any(s => s.Name == "Remove part") ? "Remove part" : null);
+            if (target == null) return false;
+            int id = Ids.Of(fsm.gameObject);
+            if (removers.ContainsKey(id)) return false;
+            removers[id] = fsm;
+            FsmUtil.AddGlobalTransition(fsm, FsmUtil.AddEvent(fsm, RemoveEvent), target);
+            FsmUtil.Insert(fsm, target, () => Removed(id, fsm), 0);
+            return true;
+        }
+
+        // ---------------- local -> network ----------------
+        void Assembled(int id, PlayMakerFSM fsm)
+        {
+            if (replaying.Remove(fsm) || !core.net.InLobby) return;
+            var part = fsm.FsmVariables.FindFsmGameObject("Part");
+            int partId = part != null && part.Value != null ? Ids.Of(part.Value) : 0;
+            var w = core.net.Writer(Msg.PartAssemble); w.Write(id); w.Write(partId); core.net.SendAll(w, true);
+            Log.Info("attached " + (part != null && part.Value != null ? part.Value.name : "?") + " -> " + fsm.transform.name);
+        }
+
+        void Removed(int id, PlayMakerFSM fsm)
+        {
+            if (replaying.Remove(fsm) || !core.net.InLobby) return;
+            var w = core.net.Writer(Msg.PartRemove); w.Write(id); core.net.SendAll(w, true);
+            Log.Info("detached " + fsm.gameObject.name);
+        }
+
+        // ---------------- network -> local ----------------
+        void OnAssemble(Member m, BinaryReader r)
+        {
+            int id = r.ReadInt32(), partId = r.ReadInt32();
+            PlayMakerFSM fsm;
+            if (!assemblers.TryGetValue(id, out fsm) || fsm == null) { Log.Info("attach from " + m.Name + ": unknown mount point " + id); return; }
+            GameObject part = partId != 0 ? Ids.Find(partId) : null;
+            if (partId != 0 && part == null) { Log.Info("attach from " + m.Name + ": unknown part " + partId + " for " + fsm.transform.name); return; }
+            if (part != null)
+            {
+                core.items.Release(part); // stop playing back its movement: the FSM takes it from here
+                fsm.FsmVariables.FindFsmGameObject("Part").Value = part;
+            }
+            replaying.Add(fsm);
+            if (!fsm.enabled) fsm.enabled = true;
+            FsmUtil.Fire(fsm, AssembleEvent);
+            Log.Info(m.Name + " attached " + (part != null ? part.name : "?") + " -> " + fsm.transform.name);
+        }
+
+        void OnRemove(Member m, BinaryReader r)
+        {
+            int id = r.ReadInt32();
+            PlayMakerFSM fsm;
+            if (!removers.TryGetValue(id, out fsm) || fsm == null) { Log.Info("detach from " + m.Name + ": unknown part " + id); return; }
+            replaying.Add(fsm);
+            FsmUtil.Fire(fsm, RemoveEvent);
+            Log.Info(m.Name + " detached " + fsm.gameObject.name);
+        }
+    }
+
+    // Stable object ids, the same on every machine (joiners load the host's save). The first id an object gets is
+    // kept, so a part keeps its id after it is detached and moved elsewhere in the hierarchy.
+    public static class Ids
+    {
+        static readonly Dictionary<GameObject, int> ids = new Dictionary<GameObject, int>();
+        static readonly Dictionary<int, GameObject> objs = new Dictionary<int, GameObject>();
+
+        public static void Clear() { ids.Clear(); objs.Clear(); }
+
+        public static int Of(GameObject g)
+        {
+            int id;
+            if (ids.TryGetValue(g, out id)) return id;
+            string key = KeyOf(g.transform);
+            id = Fnv(key);
+            for (int n = 1; objs.ContainsKey(id) && objs[id] != g; n++) id = Fnv(key + "#" + n);
+            ids[g] = id; objs[id] = g;
+            return id;
+        }
+
+        public static int Of(Transform t, string suffix) { return Fnv(KeyOf(t) + "|" + suffix); }
+
+        public static GameObject Find(int id) { GameObject g; return objs.TryGetValue(id, out g) && g != null ? g : null; }
+
+        public static string KeyOf(Transform t)
+        {
+            foreach (var f in t.GetComponents<PlayMakerFSM>())
+                if (f.FsmName == "Use")
+                {
+                    var v = f.FsmVariables.StringVariables.FirstOrDefault(x => x.Name == "ID");
+                    if (v != null && !string.IsNullOrEmpty(v.Value)) return "id:" + v.Value;
+                }
+            var parts = new List<string>();
+            for (var x = t; x != null; x = x.parent)
+            {
+                int idx = 0;
+                if (x.parent != null)
+                    for (int i = 0; i < x.GetSiblingIndex(); i++) if (x.parent.GetChild(i).name == x.name) idx++;
+                parts.Insert(0, idx == 0 ? x.name : x.name + "[" + idx + "]");
+            }
+            return string.Join("/", parts.ToArray());
+        }
+
+        public static int Fnv(string s) { uint h = 2166136261u; foreach (char c in s) { h ^= c; h *= 16777619; } return (int)h; }
+    }
+}

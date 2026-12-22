@@ -63,7 +63,8 @@ namespace MSCCoop
             s.pos = cc != null ? p.TransformPoint(cc.center) - Vector3.up * (cc.height * 0.5f * p.lossyScale.y) : p.position - Vector3.up * 0.9f;
             int veh; Transform vt = core.vehicles.VehicleContaining(p, out veh);
             s.veh = (sbyte)veh;
-            if (vt != null) { s.lpos = vt.InverseTransformPoint(s.pos); s.lyaw = Mathf.DeltaAngle(vt.eulerAngles.y, s.yaw); }
+            // in a vehicle the capsule is not where the body is; the camera (eyes) is, so send that
+            if (vt != null) { s.lpos = vt.InverseTransformPoint(cam.position); s.lyaw = Mathf.DeltaAngle(vt.eulerAngles.y, s.yaw); }
             return s;
         }
 
@@ -129,6 +130,7 @@ namespace MSCCoop
             public Transform head, thighL, thighR, kneeL, kneeR, shoulderL, shoulderR, armL, armR;
             public readonly Dictionary<Transform, Quaternion> rest = new Dictionary<Transform, Quaternion>();
             public Animation anim; public string walk, idle;
+            public float eyeHeight = 1.62f; // eyes above the feet when standing
         }
 
         public static RemotePlayer Create(string name, ulong id)
@@ -173,7 +175,6 @@ namespace MSCCoop
             Func<string, Transform> F = n => Deep(ch.transform, n);
             m.head = F("HeadPivot"); m.thighL = F("thig_left"); m.thighR = F("thig_right"); m.kneeL = F("knee_left"); m.kneeR = F("knee_right");
             m.shoulderL = F("shoulder_left"); m.shoulderR = F("shoulder_right"); m.armL = F("arm_left"); m.armR = F("arm_right");
-            foreach (var t in new[] { m.head, m.thighL, m.thighR, m.kneeL, m.kneeR, m.shoulderL, m.shoulderR, m.armL, m.armR }) if (t != null) m.rest[t] = t.localRotation;
             var sk = ch.transform.Find("skeleton");
             m.anim = sk != null ? sk.GetComponent<Animation>() : null;
             var clips = new List<string>();
@@ -183,7 +184,11 @@ namespace MSCCoop
                 m.walk = clips.FirstOrDefault(c => c.ToLower().Contains("walk"));
                 m.idle = clips.FirstOrDefault(c => c.ToLower().Contains("idle") || c.ToLower().Contains("stand"));
                 foreach (var a in ch.GetComponentsInChildren<Animation>(true)) if (a != m.anim) a.enabled = false; // gesture layers of the pedestrian
+                // rest pose = the standing clip, not whatever stride the pedestrian was in when copied
+                if (m.idle != null) { m.anim.Play(m.idle); m.anim.Sample(); }
             }
+            foreach (var t in new[] { m.head, m.thighL, m.thighR, m.kneeL, m.kneeR, m.shoulderL, m.shoulderR, m.armL, m.armR }) if (t != null) m.rest[t] = t.localRotation;
+            if (m.head != null) m.eyeHeight = m.head.position.y - root.position.y + 0.08f;
             Log.Info("player model from pedestrian " + src.parent.parent.name + ", clips: " + (clips.Count == 0 ? "none" : string.Join(", ", clips.ToArray())) + " walk=" + m.walk + " idle=" + m.idle);
             return m;
         }
@@ -266,7 +271,8 @@ namespace MSCCoop
             var flat = pos - lastPos; flat.y = 0f;
             speed = Mathf.Lerp(speed, sitting ? 0f : Mathf.Min(flat.magnitude / dt, 8f), 1f - Mathf.Exp(-8f * dt));
             lastPos = pos;
-            transform.position = pos;
+            // seated: pos is the driver's eye position; hang the body below it (sitting does not change the spine)
+            transform.position = sitting ? pos - Vector3.up * (model != null ? model.eyeHeight : 1.62f) : pos;
             transform.rotation = Quaternion.Euler(0, yaw, 0);
             Animate(Mathf.Lerp(a.pitch, b.pitch, k), dt);
 
@@ -283,6 +289,7 @@ namespace MSCCoop
             if (model == null) return;
             var m = model;
             bool clipWalk = m.anim != null && m.walk != null && !sitting;
+            if (sitting && m.anim != null && m.anim.isPlaying) m.anim.Stop();
             if (clipWalk)
             {
                 if (speed > 0.3f) { m.anim.CrossFade(m.walk, 0.2f); m.anim[m.walk].speed = Mathf.Clamp(speed / 1.3f, 0.5f, 2.5f); }

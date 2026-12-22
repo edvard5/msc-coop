@@ -47,6 +47,8 @@ namespace MSCCoop
         public Players players;
         public Vehicles vehicles;
         public Items items;
+        public Parts parts;
+        public World world;
         public bool InGame { get; private set; }
 
         // game handles (valid in the GAME scene)
@@ -71,6 +73,9 @@ namespace MSCCoop
             players = gameObject.AddComponent<Players>();
             vehicles = gameObject.AddComponent<Vehicles>();
             items = gameObject.AddComponent<Items>();
+            parts = gameObject.AddComponent<Parts>();
+            world = gameObject.AddComponent<World>();
+            gameObject.AddComponent<Dev>();
         }
 
         public void Chat(string line)
@@ -108,7 +113,10 @@ namespace MSCCoop
                 if (autoHost && net.SteamReady && !net.InLobby) { autoHost = false; net.Host(); }
             }
             vehicles.OnScene(InGame);
+            Ids.Clear();
             items.OnScene(InGame);
+            parts.OnScene(InGame);
+            world.OnScene(InGame);
             players.OnScene(InGame);
         }
 

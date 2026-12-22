@@ -19,7 +19,7 @@ Steam and play in the same Finland.
 All players need the same mod version; the launcher takes care of that. *Remove mod* in the launcher takes it out
 again and puts back any `doorstop_config.ini` another mod had.
 
-## What it does (0.3)
+## What it does (0.4)
 
 - Steam lobby for up to 8 players: host, invite, join by code or from the friends list; version check.
 - Joining loads the host's world: the host's save files are sent over; the joiner's own save is backed up and
@@ -33,14 +33,26 @@ again and puts back any `doorstop_config.ini` another mod had.
 - Items: every loose item has one owner who simulates it; the others play it back smoothly and put it down exactly
   where it came to rest. Picking something up (or knocking it over nearby) makes you the owner. A joining player gets
   the current item positions from the host.
+- Car parts: attaching a part to its place and detaching it happen on everyone's game (the game's own
+  assembly/removal FSMs are driven through the same steps).
+- Time of day and weather follow the host.
+- Remotely driven vehicles: engine sound from the driver's rpm/throttle, spinning and steering wheels.
 - Chat in the F9 window.
 
 ## Planned
 
 - Items bought, eaten or spawned during the session
-- Car parts, bolts and wiring; doors, lights, radio
-- World: time of day, weather, shops, jobs; live state of a world the host has been playing in for a while
+- Bolts (tightness) and wiring; doors, lights, radio
+- Shops, jobs; the state of parts changed since the host's last save
+- Character customization (shirt, pants, face from the game's own textures)
 - Engine and wheel sound / visuals on remotely driven vehicles
+
+## Developer mode
+
+Create `_MSCCoop_dev.txt` in the game folder: `_MSCCoop_dev\packets.log` gets every event message and per-type
+counts, and any `*.dll` dropped into `_MSCCoop_dev\` with a `public static class Probe { public static void
+Run(System.Action<string> log) }` runs inside the game (output next to it). `Dev.InjectReceive(bytes)` feeds a
+packet into the game as if a player sent it.
 
 ## Building
 

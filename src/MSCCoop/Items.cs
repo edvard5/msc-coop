@@ -66,47 +66,27 @@ namespace MSCCoop
             foreach (var rb in FindObjectsOfType<Rigidbody>())
             {
                 if (byRb.ContainsKey(rb) || !IsItem(rb)) continue;
-                string key = KeyOf(rb.transform);
-                int id = Fnv(key);
-                for (int n = 1; byId.ContainsKey(id); n++) id = Fnv(key + "#" + n); // same key twice: still unique here
-                var it = new Item { id = id, key = key, rb = rb, tr = rb.transform, owner = HostId() };
+                int id = Ids.Of(rb.gameObject); // a part detached later keeps the id it got while attached
+                Item old;
+                if (byId.TryGetValue(id, out old)) { if (old.rb != null) continue; byRb.Remove(old.rb); } // same object, new rigidbody (re-detached)
+                var it = new Item { id = id, rb = rb, tr = rb.transform, owner = old != null ? old.owner : HostId() };
                 byId[id] = it; byRb[rb] = it; added++;
             }
+            // rigidbodies the game destroyed (part bolted on, item eaten): forget the rigidbody, keep the id
+            foreach (var k in byRb.Keys.Where(k => k == null).ToList()) byRb.Remove(k);
             if (added > 0) Log.Info("items registered: +" + added + " = " + byId.Count);
         }
 
         bool IsItem(Rigidbody rb)
         {
             var g = rb.gameObject;
-            if (g.layer != partsLayer) return false;
+            if (g.layer != partsLayer && g.layer != 0) return false;
+            if (g.layer == 0 && g.tag != "PART") return false; // a few parts (e.g. the motor hoist) live on Default
             if (g.tag != "PART" && g.tag != "ITEM" && g.tag != "Untagged") return false;
             var root = rb.transform.root;
-            if (root.name == "PLAYER" || core.vehicles.IsVehicleRoot(root)) return false;
+            if (root.name == "PLAYER" || core.vehicles.IsVehicleRoot(root) && g.tag != "PART") return false;
             return true;
         }
-
-        // Same on every machine because joiners load the host's save: the game's own item ID where it has one,
-        // otherwise the scene path with an index among same-named siblings.
-        static string KeyOf(Transform t)
-        {
-            foreach (var f in t.GetComponents<PlayMakerFSM>())
-                if (f.FsmName == "Use")
-                {
-                    var v = f.FsmVariables.StringVariables.FirstOrDefault(x => x.Name == "ID");
-                    if (v != null && !string.IsNullOrEmpty(v.Value)) return "id:" + v.Value;
-                }
-            var parts = new List<string>();
-            for (var x = t; x != null; x = x.parent)
-            {
-                int idx = 0;
-                if (x.parent != null)
-                    for (int i = 0; i < x.GetSiblingIndex(); i++) if (x.parent.GetChild(i).name == x.name) idx++;
-                parts.Insert(0, idx == 0 ? x.name : x.name + "[" + idx + "]");
-            }
-            return string.Join("/", parts.ToArray());
-        }
-
-        static int Fnv(string s) { uint h = 2166136261u; foreach (char c in s) { h ^= c; h *= 16777619; } return (int)h; }
 
         ulong HostId() { return core.net.HostId.m_SteamID; }
         ulong Me { get { return core.net.Me.m_SteamID; } }
@@ -287,6 +267,13 @@ namespace MSCCoop
         }
 
         public void Clear() { foreach (var it in byId.Values) if (it.following) Release(it, false); }
+
+        // a part FSM is about to take this object over (attach): stop playing back its movement
+        public void Release(GameObject g)
+        {
+            Item it;
+            if (byId.TryGetValue(Ids.Of(g), out it) && it.following) Release(it, false);
+        }
 
         // ---------------- join snapshot ----------------
         void SendSnapshot(CSteamID to)

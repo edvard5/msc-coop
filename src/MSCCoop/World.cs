@@ -1,0 +1,97 @@
+using System;
+using System.IO;
+using HutongGames.PlayMaker;
+using UnityEngine;
+
+namespace MSCCoop
+{
+    // Time of day and weather come from the host.
+    public class World : MonoBehaviour
+    {
+        Core core;
+        PlayMakerFSM sun, weather;
+        FsmInt day, hour, cloudId, weatherType; FsmFloat minutes, offset, posX, posZ, rotation, wx, wz;
+        FsmEvent setCloud;
+        float nextSend, nextFind;
+        int lastCloud = int.MinValue, lastType = int.MinValue;
+
+        void Start()
+        {
+            core = Core.I;
+            core.net.On(Msg.WorldState, OnState);
+        }
+
+        public void OnScene(bool inGame) { sun = weather = null; nextFind = 0f; lastCloud = lastType = int.MinValue; }
+
+        bool Find()
+        {
+            if (sun != null && weather != null) return true;
+            if (Time.realtimeSinceStartup < nextFind) return false;
+            nextFind = Time.realtimeSinceStartup + 3f;
+            var s = GameObject.Find("MAP/SUN/Pivot/SUN");
+            var c = GameObject.Find("MAP/CloudSystem/Clouds");
+            if (s == null || c == null) return false;
+            sun = Fsm(s, "Color"); weather = Fsm(c, "Weather");
+            if (sun == null || weather == null) return false;
+            day = FsmVariables.GlobalVariables.FindFsmInt("GlobalDay");
+            hour = sun.FsmVariables.FindFsmInt("Time"); minutes = sun.FsmVariables.FindFsmFloat("Minutes");
+            var v = weather.FsmVariables;
+            offset = v.FindFsmFloat("Offset"); posX = v.FindFsmFloat("PosX"); posZ = v.FindFsmFloat("PosZ"); rotation = v.FindFsmFloat("Rotation");
+            wx = v.FindFsmFloat("X"); wz = v.FindFsmFloat("Z"); cloudId = v.FindFsmInt("WeatherCloudID"); weatherType = v.FindFsmInt("WeatherType");
+            setCloud = FsmUtil.AddEvent(weather, "MSCCOOP_SETCLOUD");
+            FsmUtil.AddGlobalTransition(weather, setCloud, "Set cloud");
+            Log.Info("world: sun and weather found");
+            return true;
+        }
+
+        static PlayMakerFSM Fsm(GameObject g, string name) { foreach (var f in g.GetComponents<PlayMakerFSM>()) if (f.FsmName == name) return f; return null; }
+
+        void Update()
+        {
+            if (core == null || !core.InGame || !core.net.InLobby || !core.net.IsHost) return;
+            if (Time.realtimeSinceStartup < nextSend || !Find()) return;
+            nextSend = Time.realtimeSinceStartup + 5f;
+            try
+            {
+                var w = core.net.Writer(Msg.WorldState);
+                w.Write(day != null ? day.Value : 0); w.Write(hour.Value); w.Write(minutes.Value);
+                w.Write(offset.Value); w.Write(posX.Value); w.Write(posZ.Value); w.Write(rotation.Value); w.Write(wx.Value); w.Write(wz.Value);
+                w.Write(cloudId.Value); w.Write(weatherType.Value);
+                core.net.SendAll(w, true);
+            }
+            catch (Exception e) { Log.Error("World.send", e); }
+        }
+
+        void OnState(Member m, BinaryReader r)
+        {
+            if (!core.InGame || !m.IsHost || !Find()) return;
+            int d = r.ReadInt32(), h = r.ReadInt32(); float min = r.ReadSingle();
+            float off = r.ReadSingle(), px = r.ReadSingle(), pz = r.ReadSingle(), rot = r.ReadSingle(), x = r.ReadSingle(), z = r.ReadSingle();
+            int cid = r.ReadInt32(), type = r.ReadInt32();
+            try
+            {
+                // time: only step in when we are more than a game minute apart (sleeping, joining late)
+                int mine = (day != null ? day.Value : 0) * 24 * 60 + hour.Value * 60 + (int)minutes.Value;
+                int theirs = d * 24 * 60 + h * 60 + (int)min;
+                if (Math.Abs(mine - theirs) > 1)
+                {
+                    if (day != null) day.Value = d;
+                    hour.Value = h; minutes.Value = min;
+                    sun.SendEvent("WAKEUP"); // the sun FSM re-reads the clock as after sleeping
+                    Log.Info("time set from host: day " + d + " " + h + ":" + ((int)min).ToString("00"));
+                }
+                // weather: same cloud and type, then the clouds' position and drift
+                if (cid != lastCloud || type != lastType || cloudId.Value != cid || weatherType.Value != type)
+                {
+                    cloudId.Value = cid; weatherType.Value = type;
+                    weather.Fsm.Event(setCloud);
+                    lastCloud = cid; lastType = type;
+                    Log.Info("weather set from host: cloud " + cid + " type " + type);
+                }
+                offset.Value = off; posX.Value = px; posZ.Value = pz; rotation.Value = rot; wx.Value = x; wz.Value = z;
+                weather.transform.eulerAngles = Vector3.up * rot;
+            }
+            catch (Exception e) { Log.Error("World.apply", e); }
+        }
+    }
+}
