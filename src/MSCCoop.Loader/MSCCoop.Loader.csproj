@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>MSCCoop.Loader</AssemblyName>
+    <RootNamespace>MSCCoop.Loader</RootNamespace>
+  </PropertyGroup>
+</Project>
