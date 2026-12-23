@@ -19,7 +19,7 @@ Steam and play in the same Finland.
 All players need the same mod version; the launcher takes care of that. *Remove mod* in the launcher takes it out
 again and puts back any `doorstop_config.ini` another mod had.
 
-## What it does (0.11)
+## What it does (0.12)
 
 - Steam lobby for up to 8 players: host, invite, join by code or from the friends list; version check.
 - Joining loads the host's world: the host's save files are sent over; the joiner's own save is backed up and
@@ -50,6 +50,8 @@ again and puts back any `doorstop_config.ini` another mod had.
 - Saving: the host's game saves the shared world every 10 minutes and with "Save now" in F9. A joining player's PC
   keeps a copy of the shared world in its save folder (MSCCoop_last_coop_world) before putting its own save back.
 - Time of day and weather follow the host.
+- Doors on hinges (car doors, hatches, hoods, house doors): whoever is closest moves them and the others see the same
+  swing; a joining player gets every door as the host has it (the game itself loads all doors shut).
 - Remotely driven vehicles: engine sound from the driver's rpm/throttle, spinning and steering wheels, the
   tractor's front loader arm.
 - Vehicles nobody drives (pushed, lifted with the loader, towed, rolling) are simulated by the player they move near
@@ -69,7 +71,8 @@ again and puts back any `doorstop_config.ini` another mod had.
 - A modern in-game interface (F9): Play (host, join by code or invite, lobby code, players with talking
   indicator), Character, Chat and Settings (name tags, chat overlay, notifications) and Voice.
   Notifications top right, a chat overlay with quick chat (F8), a status pill bottom left; scales with the screen.
-- A modern launcher: one window with status, PLAY, updates, game folder and the release notes.
+- A modern launcher: one window with status, PLAY, updates, game folder and the release notes. PLAY presses the game's
+  "Configuration" window for you, so the game starts straight away.
 
 ## Planned
 

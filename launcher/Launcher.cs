@@ -213,6 +213,26 @@ class LauncherForm : Form
     Release latest;
     readonly Version mine = Assembly.GetExecutingAssembly().GetName().Version;
 
+    // Unity's "My Summer Car Configuration" window: pressed for you, so PLAY goes straight into the game
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string title);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+
+    static async Task SkipConfigWindow()
+    {
+        for (int i = 0; i < 600; i++) // up to 60 s
+        {
+            var win = FindWindow(null, "My Summer Car Configuration");
+            if (win != IntPtr.Zero)
+            {
+                var play = FindWindowEx(win, IntPtr.Zero, "Button", "Play!");
+                if (play != IntPtr.Zero) { await Task.Delay(150); PostMessage(play, 0x00F5 /* BM_CLICK */, IntPtr.Zero, IntPtr.Zero); return; }
+            }
+            if (Process.GetProcessesByName("mysummercar").Length > 0 && i > 50 && FindWindow(null, "My Summer Car") != IntPtr.Zero) return; // already in the game
+            await Task.Delay(100);
+        }
+    }
+
     [System.Runtime.InteropServices.DllImport("Gdi32.dll")] static extern IntPtr CreateRoundRectRgn(int l, int t, int r, int b, int w, int h);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ReleaseCapture();
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, int w, int l);
@@ -354,6 +374,7 @@ class LauncherForm : Form
             Game.EnableLoader(game);
             Say("Starting My Summer Car through Steam...");
             Process.Start(new ProcessStartInfo("steam://rungameid/" + Game.AppId) { UseShellExecute = true });
+            var skip = SkipConfigWindow();
             Process proc = null;
             for (int i = 0; i < 1800 && proc == null; i++) { proc = Process.GetProcessesByName("mysummercar").FirstOrDefault(); if (proc == null) await Task.Delay(100); }
             if (proc == null) { Say("The game did not start within 3 minutes."); return; }

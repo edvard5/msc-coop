@@ -54,6 +54,7 @@ namespace MSCCoop
         public VoiceChat voiceChat;
         public Npcs npcs;
         public Spawns spawns;
+        public Doors doors;
         public bool InGame { get; private set; }
 
         // game handles (valid in the GAME scene)
@@ -80,6 +81,7 @@ namespace MSCCoop
             voiceChat = gameObject.AddComponent<VoiceChat>();
             npcs = gameObject.AddComponent<Npcs>();
             spawns = gameObject.AddComponent<Spawns>();
+            doors = gameObject.AddComponent<Doors>();
             gameObject.AddComponent<Dev>();
         }
 
@@ -121,6 +123,7 @@ namespace MSCCoop
             interact.OnScene(InGame);
             npcs.OnScene(InGame);
             spawns.OnScene(InGame);
+            doors.OnScene(InGame);
             players.OnScene(InGame);
         }
 
