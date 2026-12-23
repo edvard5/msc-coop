@@ -171,6 +171,7 @@ namespace MSCCoop
                 foreach (var tr in st.Transitions)
                     if (tr.FsmEvent != null && inputEvents.Contains(tr.FsmEvent.Name) && !string.IsNullOrEmpty(tr.ToState)) targets.Add(tr.ToState);
             }
+            ExpandDoorStates(fsm, targets);
             targets.RemoveWhere(t => IsHoverState(t) || TouchesPlayer(fsm, t));
             if (targets.Count == 0) return false;
             int id = Ids.Of(fsm.transform, "fsm:" + fsm.FsmName);
@@ -185,6 +186,27 @@ namespace MSCCoop
                 hookedStates++;
             }
             return true;
+        }
+
+        // A door's click goes to "Check position" (or "Check key"), which then picks "Open door" or "Close door". Check
+        // states are skipped as hover-like, so follow them through to the open/close states and hook those instead.
+        // Only states named open/close/door: other check chains (money, stock) must not be replayed.
+        static void ExpandDoorStates(PlayMakerFSM fsm, HashSet<string> targets)
+        {
+            var queue = new Queue<string>(targets.Where(IsHoverState));
+            var seen = new HashSet<string>();
+            while (queue.Count > 0 && seen.Count < 12)
+            {
+                var st = fsm.FsmStates.FirstOrDefault(x => x.Name == queue.Peek()); queue.Dequeue();
+                if (st == null || !seen.Add(st.Name)) continue;
+                foreach (var tr in st.Transitions)
+                {
+                    if (tr.FsmEvent == null || tr.FsmEvent.Name == "FINISHED" || string.IsNullOrEmpty(tr.ToState)) continue;
+                    if (IsHoverState(tr.ToState)) { queue.Enqueue(tr.ToState); continue; }
+                    var l = tr.ToState.ToLower();
+                    if (l.Contains("open") || l.Contains("close") || l.Contains("door")) targets.Add(tr.ToState);
+                }
+            }
         }
 
         static bool IsInput(FsmStateAction a)
