@@ -160,8 +160,11 @@ namespace MSCCoop
                     bool driving = v.index == drivingIndex, moving = Moving(v);
                     if (driving) v.streaming = true;
                     // nobody drives it but it moves here (pushed, lifted, towed, rolling): our physics result is the one to show
+                    // (two players working at one car are about as close: the other's game keeps it for a while after it last moved
+                    // it, and taking over needs being clearly closer, or both games' physics fight over it, e.g. on the floor jack)
                     else if (canClaim && !v.held && !v.streaming && moving && v.remoteDriver == 0 && (v.tr.position - core.PlayerRoot.position).sqrMagnitude < 40f * 40f
-                             && (v.tr.position - core.PlayerRoot.position).magnitude < core.players.NearestRemote(v.tr.position)) // the closest player moved it
+                             && t - v.lastRecv > 4f
+                             && (v.tr.position - core.PlayerRoot.position).magnitude + 1.5f < core.players.NearestRemote(v.tr.position)) // the closest player moved it
                     { v.streaming = true; Log.Info("taking over " + v.name + " (moving near us)"); }
                     if (v.streaming && !driving)
                     {

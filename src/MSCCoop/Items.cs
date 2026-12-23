@@ -470,6 +470,12 @@ namespace MSCCoop
             foreach (var it in byId.Values)
             {
                 if (!it.following || it.tr == null || it.rb == null) continue;
+                if (Installed(it))
+                {
+                    // bolted on while we were playing it back: from now on the game holds it in place, not the old stream
+                    it.following = false; it.rb.detectCollisions = true; it.rb.interpolation = it.wasInterp;
+                    continue;
+                }
                 Vector3 p; Quaternion q;
                 if (it.interp.Sample(now, out p, out q)) { it.rb.MovePosition(p); it.rb.MoveRotation(q); }
             }
