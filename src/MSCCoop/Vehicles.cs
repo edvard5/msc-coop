@@ -34,6 +34,7 @@ namespace MSCCoop
             public ulong driver;
             public float lastRecv;
             public bool held, wasKinematic;
+            public Vector3 guardVel, guardAng; // last physics step, for the yeet guard
             public RigidbodyInterpolation wasInterp;
             public readonly List<Snap> buf = new List<Snap>();
             public float offset, interval = SendInterval, lastSender = -1f, jitter; public bool haveOffset;
@@ -108,6 +109,25 @@ namespace MSCCoop
         Veh Get_(int index) { foreach (var v in vehs) if (v.index == index) return v; return null; }
         public bool IsVehicleRoot(Transform root) { foreach (var v in vehs) if (v.tr == root) return true; return Array.IndexOf(Names, root.name) >= 0; }
 
+        // A vehicle nobody drives that suddenly gets a speed no push could give it in one physics step (two games' physics
+        // fighting: a floor jack or an item played back into it) keeps the speed it had instead.
+        void YeetGuard()
+        {
+            int driving = LocalDrivingIndex();
+            foreach (var v in vehs)
+            {
+                if (v.rb == null || v.held || v.rb.isKinematic || v.index == driving || v.remoteDriver != 0) continue;
+                var vel = v.rb.velocity;
+                if (vel.magnitude > 12f && (vel - v.guardVel).magnitude > 9f)
+                {
+                    v.rb.velocity = v.guardVel; v.rb.angularVelocity = v.guardAng;
+                    Log.Info("yeet stopped: " + v.name + " jumped to " + vel.magnitude.ToString("0") + " m/s in one step");
+                    continue;
+                }
+                v.guardVel = vel; v.guardAng = v.rb.angularVelocity;
+            }
+        }
+
         public IEnumerable<Transform> RemoteDriven() { foreach (var v in vehs) if (v.held && v.tr != null) yield return v.tr; }
         public Transform Get(int index) { var v = Get_(index); return v != null ? v.tr : null; }
 
@@ -122,6 +142,7 @@ namespace MSCCoop
         {
             if (core == null || !core.InGame) return;
             Playback();
+            YeetGuard();
             try
             {
                 if (vehs.Count(x => x.index < Names.Length) < Names.Length && Time.realtimeSinceStartup > nextFind) { nextFind = Time.realtimeSinceStartup + 5f; FindMissing(); }

@@ -25,6 +25,7 @@ namespace MSCCoop
             public bool moving;               // owner side: currently being streamed
             public bool following;            // receiver side: kinematic, playing the stream
             public bool wasKinematic; public RigidbodyInterpolation wasInterp;
+            public Vector3 guardVel; // last physics step, for the yeet guard
             public float lastRecv;
             public Interp interp = new Interp();
             public Vector3 lastVel, lastAng;
@@ -144,6 +145,7 @@ namespace MSCCoop
         {
             if (core == null || !core.InGame) return;
             Playback();
+            YeetGuard();
             try
             {
                 float now = Time.realtimeSinceStartup;
@@ -450,6 +452,18 @@ namespace MSCCoop
 
         // Played back as physics moves in the physics step (not by setting the position), so the item pushes the items it
         // runs into instead of passing through them; interpolation keeps it smooth between steps.
+        // an item lying around that gets an impossible speed in one step (two games' physics fighting) keeps the one it had
+        void YeetGuard()
+        {
+            foreach (var it in byId.Values)
+            {
+                if (it.rb == null || it.following || it == held || it.rb.isKinematic || it.rb.IsSleeping()) continue;
+                var vel = it.rb.velocity;
+                if (vel.magnitude > 20f && (vel - it.guardVel).magnitude > 15f) { it.rb.velocity = it.guardVel; it.rb.angularVelocity = Vector3.zero; continue; }
+                it.guardVel = vel;
+            }
+        }
+
         void Playback()
         {
             float now = Time.realtimeSinceStartup;
