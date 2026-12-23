@@ -23,6 +23,7 @@ namespace MSCCoop
         readonly Dictionary<int, PlayMakerFSM> fsms = new Dictionary<int, PlayMakerFSM>();
         readonly HashSet<PlayMakerFSM> seen = new HashSet<PlayMakerFSM>();
         public float LastReplay = -100f;
+        readonly Dictionary<PlayMakerFSM, HashSet<string>> targetsOf = new Dictionary<PlayMakerFSM, HashSet<string>>(); // what this game replays
         readonly HashSet<PlayMakerFSM> nearOnly = new HashSet<PlayMakerFSM>(); // replayed only for players close by (sauna steam)
         float lastInput = -100f;
         public readonly Dictionary<PlayMakerFSM, float> ReplayedAt = new Dictionary<PlayMakerFSM, float>(); // for Spawns: objects made by a replay are copies
@@ -49,7 +50,7 @@ namespace MSCCoop
 
         public void OnScene(bool inGame)
         {
-            fsms.Clear(); seen.Clear(); replaying.Clear(); hookedStates = 0;
+            fsms.Clear(); targetsOf.Clear(); nearOnly.Clear(); seen.Clear(); replaying.Clear(); hookedStates = 0;
             hostFsms.Clear(); sendCount.Clear(); mutedUntil.Clear(); hostStates = 0;
             nextScan = inGame ? Time.realtimeSinceStartup + 8f : -1f;
         }
@@ -147,6 +148,9 @@ namespace MSCCoop
             // already there (it got here by itself from their previous step): running it again would e.g. start the engine twice
             float last; bool recent = ReplayedAt.TryGetValue(fsm, out last) && Time.realtimeSinceStartup - last < 1f;
             if (recent && fsm.ActiveStateName == state) return;
+            // only what this game itself counts as a player action (an older or different version may send more)
+            HashSet<string> allowed;
+            if (targetsOf.TryGetValue(fsm, out allowed) && !allowed.Contains(state)) return;
             if (nearOnly.Contains(fsm))
             {
                 if (core.PlayerRoot == null || (core.PlayerRoot.position - fsm.transform.position).magnitude > 6f) return;
@@ -207,6 +211,7 @@ namespace MSCCoop
             int id = Ids.Of(fsm.transform, "fsm:" + fsm.FsmName);
             if (fsms.ContainsKey(id)) { if (fsms[id] != fsm) Log.Info("interact: same id twice " + Ids.KeyOf(fsm.transform) + "/" + fsm.FsmName); return false; }
             fsms[id] = fsm;
+            targetsOf[fsm] = new HashSet<string>(targets);
             if (Dev.Enabled) try { System.IO.File.AppendAllText("_MSCCoop_dev/interactions.txt", Ids.KeyOf(fsm.transform) + " [" + fsm.FsmName + "] " + string.Join(", ", targets.ToArray()) + "\n"); } catch { }
             foreach (var t in targets)
             {

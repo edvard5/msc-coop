@@ -183,15 +183,15 @@ namespace MSCCoop
             }
             lobby = new CSteamID(p.m_ulSteamIDLobby);
             string ver = SteamMatchmaking.GetLobbyData(lobby, "msccoop");
-            if (ver != "" && !SameMinor(ver, Core.Version) && SteamMatchmaking.GetLobbyOwner(lobby) != Me)
+            if (ver != "" && ver != Core.Version && SteamMatchmaking.GetLobbyOwner(lobby) != Me)
             {
-                // different features on each side would half work: don't join
+                // even small differences change what is sent: only the exact same version joins
                 core.Chat("* the host has MSC Co-op " + ver + " and you have " + Core.Version + ": both need the same version. Restart the launcher to update.");
+                core.Toast("Can't join: the host has " + ver + ", you have " + Core.Version + ". Restart the launcher (it updates), and ask the host to do the same.");
                 Leave();
                 Status = "Version mismatch (host " + ver + ")";
                 return;
             }
-            if (ver != "" && ver != Core.Version) core.Chat("* the host has MSC Co-op " + ver + ", you have " + Core.Version + " (small difference, joining)");
             try { SteamFriends.SetRichPresence("connect", "+connect_lobby " + lobby.m_SteamID); } catch { }
             Status = IsHost ? "Hosting" : "Connected";
             hostAtJoin = SteamMatchmaking.GetLobbyOwner(lobby);
