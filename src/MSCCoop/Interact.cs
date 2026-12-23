@@ -61,7 +61,8 @@ namespace MSCCoop
 
         void Update()
         {
-            if (Input.anyKeyDown) lastInput = Time.realtimeSinceStartup; // a fresh press (holding W to walk doesn't count)
+            // a fresh press of something that isn't walking (WASD, run, crouch, jump, arrows go on all the time)
+            if (Input.anyKeyDown && !MovementKeyDown()) lastInput = Time.realtimeSinceStartup;
             if (nextScan < 0f || Time.realtimeSinceStartup < nextScan) return;
             nextScan = Time.realtimeSinceStartup + 20f; // objects spawned later (shop items etc.)
             try { Scan(); } catch (Exception e) { Log.Error("Interact.Scan", e); }
@@ -91,6 +92,28 @@ namespace MSCCoop
         }
 
         // the ignition key is held, not clicked, and the starter follows it: mirror all of their states
+        static readonly KeyCode[] MoveKeys = { KeyCode.W, KeyCode.A, KeyCode.S, KeyCode.D, KeyCode.LeftShift, KeyCode.RightShift, KeyCode.LeftControl, KeyCode.Space,
+            KeyCode.UpArrow, KeyCode.DownArrow, KeyCode.LeftArrow, KeyCode.RightArrow, KeyCode.Q, KeyCode.Z, KeyCode.C, KeyCode.Tab };
+        static bool MovementKeyDown()
+        {
+            if (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1) || Input.GetMouseButtonDown(2)) return false;
+            foreach (var k in MoveKeys) if (Input.GetKeyDown(k)) return true;
+            return false;
+        }
+
+        // the same step arriving again and again (a timer someone's game sends): not replayed for a minute
+        readonly Dictionary<string, List<float>> recvTimes = new Dictionary<string, List<float>>();
+        readonly Dictionary<string, float> floodMuted = new Dictionary<string, float>();
+        bool Flooding(int id, string state)
+        {
+            var key = id + ":" + state; float now = Time.realtimeSinceStartup, until;
+            if (floodMuted.TryGetValue(key, out until) && now < until) return true;
+            List<float> l; if (!recvTimes.TryGetValue(key, out l)) recvTimes[key] = l = new List<float>();
+            l.Add(now); l.RemoveAll(t => now - t > 6f);
+            if (l.Count > 4) { floodMuted[key] = now + 60f; l.Clear(); Log.Info("ignoring " + state + " on " + id + " for a minute: it keeps coming (a timer, not a player)"); return true; }
+            return false;
+        }
+
         static bool IsKeyLike(PlayMakerFSM fsm)
         {
             return fsm.gameObject.name.StartsWith("Ignition") || fsm.FsmName == "Starter" || fsm.gameObject.name == "Starter";
@@ -157,6 +180,7 @@ namespace MSCCoop
         {
             int id = r.ReadInt32(); string state = r.ReadString();
             PlayMakerFSM fsm;
+            if (fsms.TryGetValue(id, out fsm) && fsm != null && !keyLikeFsms.Contains(fsm) && Flooding(id, state)) return;
             if (!hostFsms.TryGetValue(id, out fsm) || fsm == null) return;
             HashSet<string> press;
             if (!m.IsHost && !(pressStates.TryGetValue(fsm, out press) && press.Contains(state))) return;
