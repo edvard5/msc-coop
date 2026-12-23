@@ -15,7 +15,7 @@ namespace MSCCoop
         static readonly string[] Names =
         {
             "SATSUMA(557kg, 248)", "HAYOSIKO(1500kg, 250)", "GIFU(750/450psi)", "FERNDALE(1630kg)",
-            "RCO_RUSCKO12(270)", "KEKMET(350-400psi)", "JONNEZ ES(Clone)", "COMBINE(350-400psi)",
+            "RCO_RUSCKO12(270)", "KEKMET(350-400psi)", "JONNEZ ES(Clone)", "COMBINE(350-400psi)", "BOAT", // new ones only at the end: the index is the id
         };
         const float SendInterval = 1f / 25f;
 

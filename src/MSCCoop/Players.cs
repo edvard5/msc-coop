@@ -227,6 +227,7 @@ namespace MSCCoop
             return best;
         }
 
+        public Transform RootOf(ulong id) { RemotePlayer rp; return remotes.TryGetValue(id, out rp) && rp != null ? rp.transform : null; }
         public Transform HeadOf(ulong id) { RemotePlayer rp; return remotes.TryGetValue(id, out rp) && rp != null ? rp.Head : null; }
 
         internal static void W(BinaryWriter w, Vector3 v) { w.Write(v.x); w.Write(v.y); w.Write(v.z); }

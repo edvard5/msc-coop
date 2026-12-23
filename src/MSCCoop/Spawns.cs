@@ -82,7 +82,7 @@ namespace MSCCoop
                 if (fsm == null || fsm.gameObject.hideFlags != HideFlags.None || byFsm.ContainsKey(fsm) || !genericSeen.Add(fsm)) continue;
                 if (SkipFsmNames.Contains(fsm.FsmName)) continue;
                 var root = fsm.transform.root.name;
-                if (root == "PLAYER" || root == "RALLY" || root == "Spawner" && CreatorRoots.Any(n => fsm.transform.name == n)) continue;
+                if (root == "PLAYER" && fsm.FsmName != "Drink" || root == "RALLY" || root == "Spawner" && CreatorRoots.Any(n => fsm.transform.name == n)) continue;
                 if (Ids.KeyOf(fsm.transform).Contains("COMPUTER/SYSTEM") || root == "PERAJARVI" && fsm.FsmName == "Data" && fsm.name == "Graveyard") continue;
                 try
                 {

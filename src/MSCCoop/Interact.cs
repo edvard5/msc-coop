@@ -167,7 +167,7 @@ namespace MSCCoop
         bool Hook(PlayMakerFSM fsm)
         {
             fsm.Fsm.InitData();
-            var targets = new HashSet<string>();
+            var targets = new HashSet<string>(); var allPress = new HashSet<string>();
             if (IsKeyLike(fsm)) foreach (var st in fsm.FsmStates) targets.Add(st.Name);
             foreach (var st in fsm.FsmStates)
             {
@@ -176,10 +176,12 @@ namespace MSCCoop
                     if (a != null && IsInput(a))
                         foreach (var ev in PressEvents(a)) inputEvents.Add(ev);
                 if (inputEvents.Count == 0) continue;
+                allPress.UnionWith(inputEvents);
                 foreach (var tr in st.Transitions)
                     if (tr.FsmEvent != null && inputEvents.Contains(tr.FsmEvent.Name) && !string.IsNullOrEmpty(tr.ToState)) targets.Add(tr.ToState);
             }
             ExpandDoorStates(fsm, targets);
+            ExpandHeld(fsm, targets, allPress);
             targets.RemoveWhere(t => IsHoverState(t) || TouchesPlayer(fsm, t));
             if (targets.Count == 0) return false;
             int id = Ids.Of(fsm.transform, "fsm:" + fsm.FsmName);
@@ -196,9 +198,9 @@ namespace MSCCoop
             return true;
         }
 
-        // A door's click goes to "Check position" (or "Check key"), which then picks "Open door" or "Close door". Check
-        // states are skipped as hover-like, so follow them through to the open/close states and hook those instead.
-        // Only states named open/close/door: other check chains (money, stock) must not be replayed.
+        // A click often goes to a check first: a door's "Check position" picks "Open door" or "Close door", the shower's
+        // "Check water" picks the tap or the shower head. Check states are skipped as hover-like, so follow them through
+        // to what they pick and hook that. Nothing that pays or charges money is replayed.
         static void ExpandDoorStates(PlayMakerFSM fsm, HashSet<string> targets)
         {
             var queue = new Queue<string>(targets.Where(IsHoverState));
@@ -212,8 +214,47 @@ namespace MSCCoop
                     if (tr.FsmEvent == null || tr.FsmEvent.Name == "FINISHED" || string.IsNullOrEmpty(tr.ToState)) continue;
                     if (IsHoverState(tr.ToState)) { queue.Enqueue(tr.ToState); continue; }
                     var l = tr.ToState.ToLower();
-                    if (l.Contains("open") || l.Contains("close") || l.Contains("door")) targets.Add(tr.ToState);
+                    if (l.Contains("buy") || l.Contains("pay") || l.Contains("money") || l.Contains("purchase") || UsesMoney(fsm, tr.ToState)) continue;
+                    targets.Add(tr.ToState);
                 }
+            }
+        }
+
+        // does this state, or what it runs into by itself, touch the player's money?
+        static bool UsesMoney(PlayMakerFSM fsm, string start)
+        {
+            var visit = new HashSet<string>(); var queue = new Queue<string>(); queue.Enqueue(start);
+            while (queue.Count > 0 && visit.Count < 6)
+            {
+                string sn = queue.Dequeue();
+                if (!visit.Add(sn)) continue;
+                var st = fsm.FsmStates.FirstOrDefault(x => x.Name == sn);
+                if (st == null) continue;
+                foreach (var a in st.Actions)
+                {
+                    if (a == null) continue;
+                    foreach (var f in a.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
+                    {
+                        var nv = f.GetValue(a) as NamedVariable;
+                        if (nv != null && !string.IsNullOrEmpty(nv.Name) && nv.Name.IndexOf("Money", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                    }
+                }
+                foreach (var tr in st.Transitions) if (tr.FsmEvent != null && tr.FsmEvent.Name == "FINISHED") queue.Enqueue(tr.ToState);
+            }
+            return false;
+        }
+
+        // a press that has to be held (the windshield: hold the hit button 2 s): the state it ends in comes from a timer,
+        // not a press, so on the other game it would never get there. Hook what the hooked states run into by a press event.
+        static void ExpandHeld(PlayMakerFSM fsm, HashSet<string> targets, HashSet<string> pressEvents)
+        {
+            foreach (var t in targets.ToList())
+            {
+                var st = fsm.FsmStates.FirstOrDefault(x => x.Name == t);
+                if (st == null) continue;
+                foreach (var tr in st.Transitions)
+                    if (tr.FsmEvent != null && pressEvents.Contains(tr.FsmEvent.Name) && !string.IsNullOrEmpty(tr.ToState) && !IsHoverState(tr.ToState) && !UsesMoney(fsm, tr.ToState))
+                        targets.Add(tr.ToState);
             }
         }
 
