@@ -19,7 +19,7 @@ Steam and play in the same Finland.
 All players need the same mod version; the launcher takes care of that. *Remove mod* in the launcher takes it out
 again and puts back any `doorstop_config.ini` another mod had.
 
-## What it does (0.9)
+## What it does (0.10)
 
 - Steam lobby for up to 8 players: host, invite, join by code or from the friends list; version check.
 - Joining loads the host's world: the host's save files are sent over; the joiner's own save is backed up and
@@ -64,7 +64,10 @@ again and puts back any `doorstop_config.ini` another mod had.
 - Items keep the same state for everyone: bottles left in a beer crate, food eaten, fuel in a can, items used up or
   hidden. Money is shared.
 - Proximity voice chat (Steam voice), from the speaker's character; open mic or push-to-talk (V), in F9.
-- Chat in the F9 window.
+- A modern in-game interface (F9): Play (host, join by code or invite, lobby code, players with talking
+  indicator), Character, Chat and Settings (voice chat, push to talk, name tags, chat overlay, notifications).
+  Notifications top right, a chat overlay with quick chat (F8), a status pill bottom left; scales with the screen.
+- A modern launcher: one window with status, PLAY, updates, game folder and the release notes.
 
 ## Planned
 

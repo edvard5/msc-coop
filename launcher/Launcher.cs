@@ -146,37 +146,150 @@ static class Game
     }
 }
 
+// ---------------- modern controls ----------------
+static class Theme
+{
+    public static readonly Color Bg = Color.FromArgb(19, 20, 23), Card = Color.FromArgb(30, 31, 36), CardHi = Color.FromArgb(42, 43, 50),
+        Accent = Color.FromArgb(255, 181, 56), AccentHi = Color.FromArgb(255, 201, 97), Text = Color.FromArgb(237, 237, 242), Muted = Color.FromArgb(150, 154, 166),
+        Good = Color.FromArgb(92, 209, 120), Bad = Color.FromArgb(230, 82, 76);
+    public static System.Drawing.Drawing2D.GraphicsPath Round(RectangleF r, float rad)
+    {
+        var p = new System.Drawing.Drawing2D.GraphicsPath(); float d = rad * 2;
+        p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90); p.CloseFigure();
+        return p;
+    }
+}
+
+class Card : Panel
+{
+    public Card() { DoubleBuffered = true; BackColor = Theme.Bg; }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using (var b = new SolidBrush(Theme.Card)) using (var p = Theme.Round(new RectangleF(0, 0, Width - 1, Height - 1), 12)) e.Graphics.FillPath(b, p);
+    }
+}
+
+class FlatButton : Control
+{
+    public Color Fill = Theme.CardHi, FillHover = Color.FromArgb(56, 57, 66), Fore = Theme.Text; bool hover, down;
+    public FlatButton() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true); Cursor = Cursors.Hand; BackColor = Color.Transparent; Font = new Font("Segoe UI Semibold", 10f); }
+    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hover = down = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+    protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+    protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        var c = !Enabled ? Color.FromArgb(48, 49, 55) : down ? ControlPaint.Dark(FillHover, 0.05f) : hover ? FillHover : Fill;
+        using (var b = new SolidBrush(c)) using (var p = Theme.Round(new RectangleF(0, 0, Width - 1, Height - 1), 9)) g.FillPath(b, p);
+        TextRenderer.DrawText(g, Text, Font, ClientRectangle, Enabled ? Fore : Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+    }
+}
+
+class Slim : Control
+{
+    int value; public int Value { get { return value; } set { this.value = Math.Max(0, Math.Min(100, value)); Invalidate(); } }
+    public Slim() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true); BackColor = Theme.Card; }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using (var b = new SolidBrush(Theme.CardHi)) using (var p = Theme.Round(new RectangleF(0, 0, Width - 1, Height - 1), (Height - 1) / 2f)) g.FillPath(b, p);
+        if (value > 0) using (var b = new SolidBrush(Theme.Accent)) using (var p = Theme.Round(new RectangleF(0, 0, Math.Max(Height, (Width - 1) * value / 100f), Height - 1), (Height - 1) / 2f)) g.FillPath(b, p);
+    }
+}
+
 class LauncherForm : Form
 {
-    readonly Label status = new Label(), versions = new Label();
-    readonly Button play = new Button(), check = new Button();
-    readonly ProgressBar bar = new ProgressBar();
-    readonly TextBox log = new TextBox();
+    readonly Label status = new Label(), versions = new Label(), gamePath = new Label();
+    readonly FlatButton play = new FlatButton(), check = new FlatButton(), folder = new FlatButton(), remove = new FlatButton();
+    readonly Slim bar = new Slim();
+    readonly RichTextBox log = new RichTextBox();
+    readonly Panel dot = new Panel();
     string game;
     Release latest;
     readonly Version mine = Assembly.GetExecutingAssembly().GetName().Version;
 
+    [System.Runtime.InteropServices.DllImport("Gdi32.dll")] static extern IntPtr CreateRoundRectRgn(int l, int t, int r, int b, int w, int h);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ReleaseCapture();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, int w, int l);
+
     public LauncherForm(string[] args)
     {
-        Text = "MSC Co-op Launcher " + mine.ToString(3);
-        ClientSize = new Size(520, 360); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
-        BackColor = Color.FromArgb(32, 30, 28); ForeColor = Color.Gainsboro; Font = new Font("Segoe UI", 9.5f);
-        var title = new Label { Text = "MY SUMMER CAR  ·  CO-OP", Font = new Font("Segoe UI Semibold", 18f), AutoSize = true, Location = new Point(18, 14), ForeColor = Color.FromArgb(255, 196, 80) };
-        status.SetBounds(20, 60, 480, 22); versions.SetBounds(20, 84, 480, 22); versions.ForeColor = Color.DarkGray;
-        bar.SetBounds(20, 112, 480, 14);
-        play.Text = "PLAY"; play.SetBounds(20, 136, 330, 48); play.Font = new Font("Segoe UI Semibold", 14f); play.FlatStyle = FlatStyle.Flat; play.BackColor = Color.FromArgb(60, 110, 60); play.Enabled = false;
-        check.Text = "Check for updates"; check.SetBounds(360, 136, 140, 48); check.FlatStyle = FlatStyle.Flat;
-        log.SetBounds(20, 196, 480, 148); log.Multiline = true; log.ReadOnly = true; log.ScrollBars = ScrollBars.Vertical; log.BackColor = Color.FromArgb(20, 20, 20); log.ForeColor = Color.Silver; log.BorderStyle = BorderStyle.None;
-        var remove = new LinkLabel { Text = "Remove mod", AutoSize = true, Location = new Point(430, 22), LinkColor = Color.DarkGray };
-        remove.Click += (s, e) => RemoveMod();
-        Controls.AddRange(new Control[] { title, status, versions, bar, play, check, log, remove });
+        Text = "MSC Co-op " + mine.ToString(3);
+        FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.CenterScreen; ClientSize = new Size(820, 480);
+        BackColor = Theme.Bg; ForeColor = Theme.Text; Font = new Font("Segoe UI", 10f); DoubleBuffered = true;
+        Region = Region.FromHrgn(CreateRoundRectRgn(0, 0, Width + 1, Height + 1, 18, 18));
+        try { Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location); } catch { }
+
+        // header: drag the window by it
+        var header = new Panel { Bounds = new Rectangle(0, 0, 820, 92), BackColor = Theme.Bg };
+        header.MouseDown += (s, e) => { if (e.Button == MouseButtons.Left) { ReleaseCapture(); SendMessage(Handle, 0xA1, 0x2, 0); } };
+        var title = new Label { Text = "MSC CO-OP", Font = new Font("Segoe UI Black", 24f), AutoSize = true, Location = new Point(28, 18), ForeColor = Theme.Accent, BackColor = Theme.Bg };
+        var sub = new Label { Text = "My Summer Car multiplayer  ·  launcher " + mine.ToString(3), AutoSize = true, Location = new Point(32, 62), ForeColor = Theme.Muted, BackColor = Theme.Bg };
+        foreach (Control c in new Control[] { title, sub }) c.MouseDown += (s, e) => { if (e.Button == MouseButtons.Left) { ReleaseCapture(); SendMessage(Handle, 0xA1, 0x2, 0); } };
+        var min = new FlatButton { Text = "–", Bounds = new Rectangle(724, 18, 36, 30), Fill = Theme.Bg, FillHover = Theme.CardHi };
+        var close = new FlatButton { Text = "✕", Bounds = new Rectangle(766, 18, 36, 30), Fill = Theme.Bg, FillHover = Theme.Bad };
+        min.Click += (s, e) => WindowState = FormWindowState.Minimized;
+        close.Click += (s, e) => Close();
+        header.Controls.AddRange(new Control[] { title, sub, min, close });
+
+        // left: status and actions
+        var left = new Card { Bounds = new Rectangle(24, 100, 400, 352) };
+        var stTitle = new Label { Text = "STATUS", Font = new Font("Segoe UI Semibold", 8.5f), ForeColor = Theme.Muted, BackColor = Theme.Card, Bounds = new Rectangle(22, 18, 200, 18) };
+        dot.Bounds = new Rectangle(22, 48, 10, 10); dot.BackColor = Theme.Muted;
+        dot.Paint += (s, e) => { e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; using (var b = new SolidBrush(dot.Tag is Color ? (Color)dot.Tag : Theme.Muted)) e.Graphics.FillEllipse(b, 0, 0, 9, 9); };
+        dot.BackColor = Theme.Card;
+        status.Bounds = new Rectangle(40, 40, 340, 46); status.Font = new Font("Segoe UI Semibold", 11.5f); status.ForeColor = Theme.Text; status.BackColor = Theme.Card;
+        versions.Bounds = new Rectangle(22, 92, 356, 22); versions.ForeColor = Theme.Muted; versions.BackColor = Theme.Card;
+        gamePath.Bounds = new Rectangle(22, 114, 356, 22); gamePath.ForeColor = Theme.Muted; gamePath.BackColor = Theme.Card; gamePath.AutoEllipsis = true;
+        bar.Bounds = new Rectangle(22, 146, 356, 8);
+        play.Text = "PLAY"; play.Bounds = new Rectangle(22, 172, 356, 64); play.Font = new Font("Segoe UI Black", 18f); play.Fill = Theme.Accent; play.FillHover = Theme.AccentHi; play.Fore = Color.FromArgb(30, 20, 5); play.Enabled = false;
+        check.Text = "Check for updates"; check.Bounds = new Rectangle(22, 250, 174, 40);
+        folder.Text = "Game folder"; folder.Bounds = new Rectangle(204, 250, 174, 40);
+        remove.Text = "Remove mod"; remove.Bounds = new Rectangle(22, 298, 356, 34); remove.Fill = Theme.Card; remove.FillHover = Color.FromArgb(70, 32, 32); remove.Fore = Theme.Muted;
+        left.Controls.AddRange(new Control[] { stTitle, dot, status, versions, gamePath, bar, play, check, folder, remove });
+
+        // right: what's new and activity
+        var right = new Card { Bounds = new Rectangle(440, 100, 356, 352) };
+        var rTitle = new Label { Text = "WHAT'S NEW  ·  ACTIVITY", Font = new Font("Segoe UI Semibold", 8.5f), ForeColor = Theme.Muted, BackColor = Theme.Card, Bounds = new Rectangle(22, 18, 300, 18) };
+        log.Bounds = new Rectangle(22, 44, 314, 290); log.ReadOnly = true; log.BorderStyle = BorderStyle.None; log.BackColor = Theme.Card; log.ForeColor = Theme.Text; log.Font = new Font("Segoe UI", 9.5f); log.ScrollBars = RichTextBoxScrollBars.Vertical;
+        right.Controls.AddRange(new Control[] { rTitle, log });
+
+        Controls.AddRange(new Control[] { header, left, right });
         play.Click += async (s, e) => await Play();
         check.Click += async (s, e) => await Prepare(true);
+        folder.Click += (s, e) => { if (game != null) Process.Start("explorer.exe", "\"" + game + "\""); };
+        remove.Click += (s, e) => RemoveMod();
         Shown += async (s, e) => await Prepare(false);
-
     }
 
-    void Say(string s) { log.AppendText(s + "\r\n"); status.Text = s; }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        using (var p = new Pen(Color.FromArgb(40, 255, 255, 255))) e.Graphics.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
+    }
+
+    void Say(string s)
+    {
+        status.Text = s;
+        var c = s.StartsWith("Ready") || s.StartsWith("Up to date") || s.StartsWith("Playing") ? Theme.Good : s.StartsWith("Error") || s.Contains("not ") && !s.StartsWith("Installing") ? Theme.Bad : Theme.Accent;
+        dot.Tag = c; dot.Invalidate();
+        log.SelectionColor = Theme.Muted; log.AppendText(DateTime.Now.ToString("HH:mm  "));
+        log.SelectionColor = Theme.Text; log.AppendText(s + "\n");
+        log.ScrollToCaret();
+        if (game != null) gamePath.Text = game;
+    }
+
+    void ShowNotes(Release r)
+    {
+        if (r == null || string.IsNullOrEmpty(r.Notes)) return;
+        log.SelectionFont = new Font("Segoe UI Semibold", 10.5f); log.SelectionColor = Theme.Accent; log.AppendText(r.Tag + "\n");
+        log.SelectionFont = log.Font; log.SelectionColor = Theme.Text; log.AppendText(r.Notes.Replace("\r", "").Trim() + "\n\n");
+    }
 
     async Task Prepare(bool manual)
     {
@@ -192,7 +305,7 @@ class LauncherForm : Form
                 if (game == null) { Say("My Summer Car not found."); return; }
             }
             Say("Checking for updates...");
-            try { latest = await Task.Run(() => Release.Latest()); }
+            try { latest = await Task.Run(() => Release.Latest()); if (!manual) ShowNotes(latest); }
             catch (Exception e) { latest = null; Say("Could not reach GitHub (" + e.Message + ")"); }
 
             if (latest != null && latest.Version > mine && latest.Assets.ContainsKey(Program.LauncherAsset))
@@ -217,13 +330,14 @@ class LauncherForm : Form
                 var zip = await Task.Run(() => Release.Download(latest.Assets[Program.ModAsset], p => BeginInvoke((Action)(() => bar.Value = p))));
                 await Task.Run(() => Game.InstallZip(game, zip, latest.Tag));
                 inst = Game.Installed(game);
-                if (!string.IsNullOrEmpty(latest.Notes)) Say("What's new: " + latest.Notes.Replace("\r", "").Replace("\n", "  "));
             }
-            versions.Text = "Mod " + (inst != null ? inst.ToString() : "not installed") + "   ·   latest " + (latest != null ? latest.Tag : "?") + "   ·   " + game;
+            versions.Text = "Mod " + (inst != null ? inst.ToString() : "not installed") + "   ·   latest " + (latest != null ? latest.Tag : "?");
+            gamePath.Text = game;
             bar.Value = 0;
             if (inst == null) { Say("The mod is not installed and could not be downloaded."); return; }
             if (!Game.Running()) Game.EnableLoader(game); // stays on, so Steam invites start the game with the mod
-            Say(manual ? "Up to date." : "Ready. Press PLAY. F9 in game opens the co-op window.");
+            Say(manual ? "Up to date." : "Ready to play");
+            if (!manual) { log.SelectionColor = Theme.Muted; log.AppendText("In the game, F9 opens the co-op window.\n"); }
             play.Enabled = true;
         }
         catch (Exception e) { Say("Error: " + e.Message); }

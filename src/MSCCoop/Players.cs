@@ -413,6 +413,8 @@ namespace MSCCoop
             if ((gesture & Players.Gesture.Crouch) != 0 && !sitting) transform.position -= Vector3.up * 0.35f;
             Animate(Mathf.Lerp(a.pitch, b.pitch, k), dt);
 
+            nameTag.gameObject.SetActive(Core.ShowNameTags);
+            tagText.color = Core.I != null && Core.I.voiceChat != null && Core.I.voiceChat.IsTalking(id) ? new Color(0.45f, 1f, 0.55f) : Color.white; // talking
             var cam = Camera.main;
             if (cam != null)
             {

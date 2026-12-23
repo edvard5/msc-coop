@@ -31,7 +31,7 @@ namespace MSCCoop
             public GameObject go; public bool gone;
             public Vector3 lastSentPos;
             // the item's own state (bottles left in a crate, how much is eaten, fuel in a can...) and whether it is shown
-            public PlayMakerFSM[] fsms; public Dictionary<string, float> vars; public bool lastActive = true; float dummy;
+            public PlayMakerFSM[] fsms; public Dictionary<string, float> vars; public bool lastActive = true;
         }
 
         readonly Dictionary<int, Item> byId = new Dictionary<int, Item>();

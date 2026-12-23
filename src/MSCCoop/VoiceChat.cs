@@ -85,6 +85,9 @@ namespace MSCCoop
             sp.Push(pcm, (int)written);
         }
 
+        // someone's voice arrived in the last moment: shown as a green dot in F9 and a green name tag
+        public bool IsTalking(ulong id) { Speaker sp; return speakers.TryGetValue(id, out sp) && sp != null && Time.realtimeSinceStartup - sp.LastPush < 0.35f; }
+
         void OnDisable() { if (recording) { try { SteamUser.StopVoiceRecording(); } catch { } recording = false; } }
     }
 
@@ -105,8 +108,11 @@ namespace MSCCoop
             src.Play();
         }
 
+        public float LastPush;
+
         public void Push(byte[] pcm16, int bytes)
         {
+            LastPush = Time.realtimeSinceStartup;
             lock (gate)
             {
                 for (int i = 0; i + 1 < bytes; i += 2)
