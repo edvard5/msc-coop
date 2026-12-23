@@ -116,6 +116,19 @@ namespace MSCCoop
             JoinId(new CSteamID(id));
         }
 
+        // the joiner's world got out of step (a car half assembled differently): load the host's world again, fresh.
+        // Leave, back to the main menu, and join the same lobby again: the host saves and sends its world as on any join.
+        public void Resync()
+        {
+            if (!InLobby || IsHost || !core.InGame) return;
+            var id = lobby;
+            Leave();
+            pendingJoinId = id;
+            core.Toast("Loading the host's world again...");
+            Log.Info("resync: rejoining " + id.m_SteamID);
+            Application.LoadLevel("MainMenu");
+        }
+
         void JoinId(CSteamID id)
         {
             if (core.InGame)

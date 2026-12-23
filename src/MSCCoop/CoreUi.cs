@@ -388,6 +388,7 @@ namespace MSCCoop
             GUILayout.FlexibleSpace();
             GUILayout.BeginHorizontal();
             if (InGame && net.IsHost && GUILayout.Button("Save now", sBtn, GUILayout.Height(40))) save.SaveNow("saved from F9");
+            if (InGame && !net.IsHost && GUILayout.Button("Resync from host", sBtn, GUILayout.Width(190), GUILayout.Height(40))) { SetUi(false); net.Resync(); }
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("Leave lobby", sBtnDanger, GUILayout.Width(150), GUILayout.Height(40))) net.Leave();
             GUILayout.EndHorizontal();
