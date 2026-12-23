@@ -118,6 +118,8 @@ namespace MSCCoop
         void HostEntered(int id, PlayMakerFSM fsm, string state)
         {
             if (replaying.Remove(fsm) || !core.net.InLobby) return;
+            // what a replay runs into by itself (the key's State 1 -> State 2 -> Start) is theirs, not ours: don't echo it
+            float at; if (ReplayedAt.TryGetValue(fsm, out at) && Time.realtimeSinceStartup - at < 0.4f) return;
             HashSet<string> press;
             if (!core.net.IsHost && !(pressStates.TryGetValue(fsm, out press) && press.Contains(state))) return; // only the host runs these, except what a player clicks
             // FSMs that loop every frame would flood the network: mute them for a while
@@ -137,6 +139,9 @@ namespace MSCCoop
             HashSet<string> press;
             if (!m.IsHost && !(pressStates.TryGetValue(fsm, out press) && press.Contains(state))) return;
             if (fsm.ActiveStateName == state) return;
+            // already there (it got here by itself from their previous step): running it again would e.g. start the engine twice
+            float last; bool recent = ReplayedAt.TryGetValue(fsm, out last) && Time.realtimeSinceStartup - last < 1f;
+            if (recent && fsm.ActiveStateName == state) return;
             replaying.Add(fsm);
             ReplayedAt[fsm] = LastReplay = Time.realtimeSinceStartup;
             if (!fsm.enabled) fsm.enabled = true;
