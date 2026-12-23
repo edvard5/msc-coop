@@ -168,7 +168,7 @@ namespace MSCCoop
                 AutoClaim(now);
                 if (now >= nextSend) { nextSend = now + SendInterval; SendOwned(); }
                 if (now >= nextVars) { nextVars = now + 0.5f; WatchVars(); }
-                if (core.net.IsHost && now >= nextReconcile) { nextReconcile = now + 15f; SendReconcile(); }
+                if (core.net.IsHost && now >= nextReconcile) { nextReconcile = now + 3f; SendReconcile(); } // lying items that drifted apart: put back every 3 s
                 foreach (var it in byId.Values)
                     if (it.following && now - it.lastRecv > 1.5f) Release(it, true); // owner went quiet without a rest message
             }

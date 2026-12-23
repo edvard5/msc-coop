@@ -129,7 +129,7 @@ namespace MSCCoop
             if ((!bolts.TryGetValue(id, out fsm) || fsm == null) && (!Rekey() || !bolts.TryGetValue(id, out fsm) || fsm == null)) { Log.Info("bolt from " + m.Name + ": unknown bolt " + id); return; }
             replaying.Add(fsm);
             if (!fsm.enabled) fsm.enabled = true;
-            FsmUtil.Fire(fsm, "MSCCOOP_" + state.ToUpper());
+            FsmUtil.FireQuiet(fsm, "MSCCOOP_" + state.ToUpper(), state, 8f); // the ratchet only for who's next to it
         }
 
         // ---------------- local -> network ----------------

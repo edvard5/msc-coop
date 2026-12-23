@@ -426,7 +426,7 @@ namespace MSCCoop
             if (!fsms.TryGetValue(id, out fsm) || fsm == null) { Log.Info("interaction from " + m.Name + " on unknown object " + id + " (" + state + ")"); return; }
             replaying.Add(fsm);
             if (!fsm.enabled) fsm.enabled = true;
-            FsmUtil.Fire(fsm, "MSCCOOP_I_" + state);
+            FsmUtil.FireQuiet(fsm, "MSCCOOP_I_" + state, state, 30f);
             if (Dev.Enabled) Log.Info(m.Name + " used " + fsm.gameObject.name + " (" + fsm.FsmName + " -> " + state + ")");
         }
     }

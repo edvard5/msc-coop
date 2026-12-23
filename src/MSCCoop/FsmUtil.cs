@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using HutongGames.PlayMaker;
 
@@ -44,6 +45,30 @@ namespace MSCCoop
             if (index < 0 || index > list.Count) list.Add(h); else list.Insert(index, h);
             st.Actions = list.ToArray();
             return true;
+        }
+
+        // Replaying someone else's action: the game's sounds for it often play at the listener (the ratchet, clicks), so far
+        // away they'd still be heard at full volume. Their sounds are left out beyond `range` meters (state and what it
+        // runs into by itself).
+        public static void FireQuiet(PlayMakerFSM fsm, string eventName, string state, float range)
+        {
+            var player = Core.I != null ? Core.I.PlayerRoot : null;
+            bool far = player != null && (player.position - fsm.transform.position).magnitude > range;
+            var off = new List<FsmStateAction>();
+            if (far)
+            {
+                var visit = new HashSet<string>(); var q = new Queue<string>(); q.Enqueue(state);
+                while (q.Count > 0 && visit.Count < 6)
+                {
+                    var sn = q.Dequeue(); if (!visit.Add(sn)) continue;
+                    var st = fsm.FsmStates.FirstOrDefault(s => s.Name == sn); if (st == null) continue;
+                    foreach (var a in st.Actions)
+                        if (a != null && a.Enabled && (a.GetType().Name.StartsWith("MasterAudio") || a.GetType().Name.Contains("AudioPlay") || a.GetType().Name == "PlaySound")) { a.Enabled = false; off.Add(a); }
+                    foreach (var tr in st.Transitions) if (tr.FsmEvent != null && tr.FsmEvent.Name == "FINISHED") q.Enqueue(tr.ToState);
+                }
+            }
+            try { Fire(fsm, eventName); }
+            finally { foreach (var a in off) a.Enabled = true; }
         }
 
         public static void Fire(PlayMakerFSM fsm, string eventName)
