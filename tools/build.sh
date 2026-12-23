@@ -10,6 +10,10 @@ dotnet build launcher -c Release -nologo -v q -p:CoopVersion="$V" | grep -E "err
 cp src/MSCCoop.Loader/bin/Release/net35/MSCCoop.Loader.exe stage/mysummercar_Data/Managed/MSCCoop.Loader.dll
 cp src/MSCCoop/bin/Release/net35/MSCCoop.dll stage/mysummercar_Data/Managed/
 cp third_party/doorstop/x64/winhttp.dll stage/
+mkdir -p stage/mysummercar_Data/Plugins stage/MSCCoop_licenses
+[ -f native/out/msccoop_voice.dll ] || native/build.sh
+cp native/out/msccoop_voice.dll stage/mysummercar_Data/Plugins/
+cp native/opus/COPYING stage/MSCCoop_licenses/Opus.txt; cp native/rnnoise/COPYING stage/MSCCoop_licenses/RNNoise.txt; cp LICENSE stage/MSCCoop_licenses/MSCCoop.txt
 (cd stage && python -c "
 import zipfile,os
 with zipfile.ZipFile('../$OUT/msc-coop.zip','w',zipfile.ZIP_DEFLATED) as z:

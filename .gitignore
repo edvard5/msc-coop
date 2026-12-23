@@ -4,3 +4,4 @@ dist/
 stage/
 *.user
 .vs/
+native/out/

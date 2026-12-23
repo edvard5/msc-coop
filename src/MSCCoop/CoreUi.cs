@@ -16,10 +16,12 @@ namespace MSCCoop
         readonly List<KeyValuePair<string, float>> chatTimes = new List<KeyValuePair<string, float>>();
         readonly List<KeyValuePair<string, float>> toasts = new List<KeyValuePair<string, float>>();
         bool showUi, quickChat;
-        int tab; // 0 Play, 1 Character, 2 Chat, 3 Settings
+        int tab; // 0 Play, 1 Character, 2 Chat, 3 Voice, 4 Settings
         string joinCode = "", chatInput = "";
         Vector2 chatScroll, memberScroll;
-        static readonly string[] Tabs = { "Play", "Character", "Chat", "Settings" };
+        static readonly string[] Tabs = { "Play", "Character", "Chat", "Voice", "Settings" };
+        // tabs that make sense right now: Character in the game, Chat in a lobby
+        bool TabShown(int i) { return i == 1 ? InGame : i == 2 ? net.InLobby : true; }
 
         public static bool ShowNameTags = true, ShowChatOverlay = true, ShowToasts = true;
 
@@ -52,9 +54,43 @@ namespace MSCCoop
             SetMouse(on);
         }
 
+        // the player's controls while a window is open: movement off, interactions off (the game's own "in menu" flag)
+        object motor; System.Reflection.FieldInfo canControl; bool motorWas; HutongGames.PlayMaker.FsmBool inMenu; bool inMenuWas, locked;
+
+        void LockPlayer(bool on)
+        {
+            if (on == locked) return;
+            locked = on;
+            try
+            {
+                if (inMenu == null) inMenu = HutongGames.PlayMaker.FsmVariables.GlobalVariables.FindFsmBool("PlayerInMenu");
+                if (PlayerRoot != null && motor == null)
+                    foreach (var c in PlayerRoot.GetComponents<Component>())
+                        if (c != null && c.GetType().Name == "CharacterMotor") { motor = c; canControl = c.GetType().GetField("canControl"); break; }
+                if (on)
+                {
+                    if (inMenu != null) { inMenuWas = inMenu.Value; inMenu.Value = true; }
+                    if (canControl != null) { motorWas = (bool)canControl.GetValue(motor); canControl.SetValue(motor, false); }
+                }
+                else
+                {
+                    if (inMenu != null) inMenu.Value = inMenuWas;
+                    if (canControl != null) canControl.SetValue(motor, motorWas);
+                }
+            }
+            catch (Exception e) { Log.Error("LockPlayer", e); }
+        }
+
+        void LateUpdate()
+        {
+            // the game locks and hides the cursor again every frame: keep it free while a window is open
+            if (showUi || quickChat) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }
+        }
+
         // free the mouse (and stop the game's mouse look) while a window is open
         void SetMouse(bool free)
         {
+            if (InGame) LockPlayer(free);
             if (free)
             {
                 if (disabledLook.Count == 0)
@@ -64,6 +100,7 @@ namespace MSCCoop
             }
             else if (!showUi && !quickChat)
             {
+                if (InGame) LockPlayer(false);
                 foreach (var b in disabledLook) if (b != null) b.enabled = true;
                 disabledLook.Clear();
                 if (InGame) { Cursor.visible = false; Cursor.lockState = CursorLockMode.Locked; }
@@ -240,8 +277,14 @@ namespace MSCCoop
             GUI.DrawTexture(new Rect(side.xMax, side.y + 16, 1, h - 32), Tex1(new Color(1, 1, 1, 0.06f)));
             GUI.Label(new Rect(side.x + 22, side.y + 22, 180, 34), "MSC CO-OP", sTitle);
             GUI.Label(new Rect(side.x + 24, side.y + 56, 180, 20), "version " + Version, sSmall);
+            if (!TabShown(tab)) tab = 0;
+            float ty = side.y + 96;
             for (int i = 0; i < Tabs.Length; i++)
-                if (GUI.Button(new Rect(side.x + 12, side.y + 96 + i * 50, 186, 44), Tabs[i], tab == i ? sTabOn : sTab)) { tab = i; players.Preview = i == 1 && InGame; }
+            {
+                if (!TabShown(i)) continue;
+                if (GUI.Button(new Rect(side.x + 12, ty, 186, 44), Tabs[i], tab == i ? sTabOn : sTab)) tab = i;
+                ty += 50;
+            }
             // status at the bottom of the sidebar
             string status = !net.SteamReady ? "Waiting for Steam" : net.InLobby ? (net.IsHost ? "Hosting" : "Connected") : "Not connected";
             Dot(new Rect(side.x + 24, side.yMax - 38, 10, 10), net.InLobby ? Good : net.SteamReady ? Muted : Danger);
@@ -256,6 +299,7 @@ namespace MSCCoop
                 case 0: TabPlay(); break;
                 case 1: TabCharacter(); break;
                 case 2: TabChat(content.height); break;
+                case 3: TabVoice(); break;
                 default: TabSettings(); break;
             }
             GUILayout.EndArea();
@@ -334,17 +378,28 @@ namespace MSCCoop
         {
             GUILayout.Label("Character", sH2);
             if (!InGame) { GUILayout.Label("Load into the game to change your character: it uses the game's own clothes and faces.", sMuted); return; }
-            players.Preview = true;
-            GUILayout.Label("The copy of you in front of the camera shows the result. Others see changes right away.", sMuted);
-            GUILayout.Space(10);
+            GUILayout.Label("Others see the changes right away.", sMuted);
+            GUILayout.Space(8);
             var a = Character.Local;
+            GUILayout.BeginHorizontal();
+            // the portrait: drag it sideways to turn
+            var pr = GUILayoutUtility.GetRect(210, 300, GUILayout.Width(210), GUILayout.Height(300));
+            GUI.Box(pr, "", sCard);
+            if (players.PreviewTexture != null) GUI.DrawTexture(new Rect(pr.x + 4, pr.y + 4, pr.width - 8, pr.height - 8), players.PreviewTexture, ScaleMode.ScaleAndCrop);
+            var ev = Event.current;
+            if (ev.type == EventType.MouseDrag && pr.Contains(ev.mousePosition)) { players.PreviewYaw -= ev.delta.x * 1.2f; ev.Use(); }
+            GUILayout.Space(14);
+            GUILayout.BeginVertical();
             GUILayout.BeginVertical(sCard);
             Row("Body", a.Body); Row("Shirt", a.Shirt); Row("Pants", a.Pants); Row("Face", a.Face);
             GUILayout.EndVertical();
-            GUILayout.Space(12);
+            GUILayout.Space(10);
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Randomize", sBtnAccent, GUILayout.Height(42))) Character.Randomize();
             if (GUILayout.Button("Default", sBtn, GUILayout.Height(42))) { a.Body = a.Shirt = a.Pants = a.Face = ""; Character.Save(); }
+            GUILayout.EndHorizontal();
+            GUILayout.Label("Drag the picture to turn around.", sSmall);
+            GUILayout.EndVertical();
             GUILayout.EndHorizontal();
             GUILayout.Space(8);
             GUILayout.Label("Every body in the game shares one shape: they differ mostly by clothes and face.", sSmall);
@@ -353,7 +408,7 @@ namespace MSCCoop
         void Row(string slot, string value)
         {
             GUILayout.BeginHorizontal(GUILayout.Height(44));
-            GUILayout.Label(slot, sMuted, GUILayout.Width(70));
+            GUILayout.Label(slot, sMuted, GUILayout.Width(52));
             if (GUILayout.Button("<", sBtn, GUILayout.Width(44), GUILayout.Height(38))) Character.Step(slot, -1);
             GUILayout.Label(Character.Show(value), Label(16, Text, FontStyle.Bold, TextAnchor.MiddleCenter), GUILayout.Height(38));
             if (GUILayout.Button(">", sBtn, GUILayout.Width(44), GUILayout.Height(38))) Character.Step(slot, 1);
@@ -388,9 +443,6 @@ namespace MSCCoop
             GUILayout.Label("Settings", sH2);
             GUILayout.Space(6);
             GUILayout.BeginVertical(sCard);
-            bool vc = Switch("Voice chat", "Talk to players near you (Steam voice).", VoiceChat.Enabled);
-            bool ptt = Switch("Push to talk", "Hold V to talk instead of an open microphone.", VoiceChat.PushToTalk);
-            if (vc != VoiceChat.Enabled || ptt != VoiceChat.PushToTalk) { VoiceChat.Enabled = vc; VoiceChat.PushToTalk = ptt; VoiceChat.Save(); }
             bool tags = Switch("Name tags", "Names above the other players.", ShowNameTags);
             bool ov = Switch("Chat on screen", "Recent messages bottom left.", ShowChatOverlay);
             bool to = Switch("Notifications", "Joins, leaves, saves top right.", ShowToasts);
@@ -399,8 +451,95 @@ namespace MSCCoop
             GUILayout.Space(12);
             GUILayout.BeginVertical(sCard);
             GUILayout.Label("Keys", sH2);
-            GUILayout.Label("F9  this window      F8  quick chat      V  push to talk", sMuted);
+            GUILayout.Label("F9  this window      F8  quick chat      " + VoiceSettings.Key + "  talk (see Voice)", sMuted);
             GUILayout.EndVertical();
+        }
+
+        bool rebinding; Vector2 voiceScroll;
+
+        void TabVoice()
+        {
+            GUILayout.Label("Voice chat", sH2);
+            voiceScroll = GUILayout.BeginScrollView(voiceScroll, false, false, GUIStyle.none, GUIStyle.none);
+            var vc = voiceChat;
+            if (vc.Problem != null) GUILayout.Label(vc.Problem, Label(14, Danger));
+            GUILayout.BeginVertical(sCard);
+            GUILayout.Label("Microphone", sBody);
+            GUILayout.BeginHorizontal();
+            foreach (MicMode m in Enum.GetValues(typeof(MicMode)))
+            {
+                string n = m == MicMode.Hold ? "Hold key" : m == MicMode.Toggle ? "Press key" : m == MicMode.Activation ? "By voice" : m == MicMode.Always ? "Always" : "Off";
+                if (GUILayout.Button(n, VoiceSettings.Mode == m ? sBtnAccent : sBtn, GUILayout.Height(34))) { VoiceSettings.Mode = m; VoiceSettings.Save(); }
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Key", sMuted, GUILayout.Width(120));
+            var e = Event.current;
+            if (rebinding && e.type == EventType.KeyDown && e.keyCode != KeyCode.None) { VoiceSettings.Key = e.keyCode == KeyCode.Escape ? VoiceSettings.Key : e.keyCode; rebinding = false; VoiceSettings.Save(); e.Use(); }
+            if (GUILayout.Button(rebinding ? "press a key..." : VoiceSettings.Key.ToString(), sBtn, GUILayout.Width(160), GUILayout.Height(32))) rebinding = true;
+            GUILayout.EndHorizontal();
+            // level: the activation threshold over the live microphone meter
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Voice level", sMuted, GUILayout.Width(120));
+            var mr = GUILayoutUtility.GetRect(200, 26, GUILayout.ExpandWidth(true), GUILayout.Height(26));
+            GUI.Box(new Rect(mr.x, mr.y + 8, mr.width, 10), "", PillStyle(new Color(0.22f, 0.23f, 0.26f, 1f)));
+            float lv = Mathf.Clamp01(vc.MicLevel);
+            if (lv > 0.01f) GUI.Box(new Rect(mr.x, mr.y + 8, Mathf.Max(10f, mr.width * lv), 10), "", PillStyle(lv >= VoiceSettings.Activation ? Good : Muted));
+            float act = GUI.HorizontalSlider(new Rect(mr.x, mr.y + 4, mr.width, 18), VoiceSettings.Activation, 0f, 1f, GUIStyle.none, SliderThumb());
+            GUI.DrawTexture(new Rect(mr.x + mr.width * VoiceSettings.Activation - 1, mr.y + 2, 3, 22), Tex1(Accent));
+            if (Math.Abs(act - VoiceSettings.Activation) > 0.001f) { VoiceSettings.Activation = act; VoiceSettings.Save(); }
+            GUILayout.EndHorizontal();
+            GUILayout.Label(VoiceSettings.Mode == MicMode.Activation ? "Talking above the amber line sends your voice." : "The meter shows your microphone.", sSmall);
+            GUILayout.EndVertical();
+            GUILayout.Space(8);
+            GUILayout.BeginVertical(sCard);
+            int br = (int)Slider("Quality", VoiceSettings.Bitrate, 16, 128, VoiceSettings.Bitrate + " kbit/s");
+            br = Mathf.RoundToInt(br / 8f) * 8; if (br != VoiceSettings.Bitrate) { VoiceSettings.Bitrate = Mathf.Clamp(br, 16, 128); VoiceSettings.Save(); }
+            float mv = Slider("My microphone", VoiceSettings.MicVolume, 0f, 2f, Mathf.RoundToInt(VoiceSettings.MicVolume * 100) + " %");
+            float ov = Slider("Others' voices", VoiceSettings.OthersVolume, 0f, 2f, Mathf.RoundToInt(VoiceSettings.OthersVolume * 100) + " %");
+            if (Math.Abs(mv - VoiceSettings.MicVolume) > 0.001f || Math.Abs(ov - VoiceSettings.OthersVolume) > 0.001f) { VoiceSettings.MicVolume = mv; VoiceSettings.OthersVolume = ov; VoiceSettings.Save(); }
+            GUILayout.EndVertical();
+            GUILayout.Space(8);
+            GUILayout.BeginVertical(sCard);
+            bool ns = Switch("Noise suppression", "Removes fans, hiss and keyboard (RNNoise).", VoiceSettings.NoiseSuppression);
+            bool px = Switch("By distance", "Voices get quieter further away.", VoiceSettings.Proximity);
+            bool lb = Switch("Hear myself", "Test your microphone.", VoiceSettings.Loopback);
+            if (ns != VoiceSettings.NoiseSuppression || px != VoiceSettings.Proximity || lb != VoiceSettings.Loopback) { VoiceSettings.NoiseSuppression = ns; VoiceSettings.Proximity = px; VoiceSettings.Loopback = lb; VoiceSettings.Save(); }
+            var devs = Microphone.devices;
+            if (devs.Length > 1)
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.Label("Device", sMuted, GUILayout.Width(120));
+                int di = Math.Max(0, Array.IndexOf(devs, VoiceSettings.Device));
+                if (GUILayout.Button("<", sBtn, GUILayout.Width(40), GUILayout.Height(30))) { VoiceSettings.Device = devs[(di + devs.Length - 1) % devs.Length]; VoiceSettings.Save(); }
+                GUILayout.Label(devs[di], Label(14, Text, FontStyle.Normal, TextAnchor.MiddleCenter), GUILayout.Height(30));
+                if (GUILayout.Button(">", sBtn, GUILayout.Width(40), GUILayout.Height(30))) { VoiceSettings.Device = devs[(di + 1) % devs.Length]; VoiceSettings.Save(); }
+                GUILayout.EndHorizontal();
+            }
+            GUILayout.EndVertical();
+            GUILayout.EndScrollView();
+            if (Event.current.type == EventType.ScrollWheel) { voiceScroll.y += Event.current.delta.y * 20f; }
+        }
+
+        GUIStyle thumb;
+        GUIStyle SliderThumb()
+        {
+            if (thumb == null) thumb = new GUIStyle { normal = { background = Round(Color.white, 9) }, fixedWidth = 18, fixedHeight = 18 };
+            return thumb;
+        }
+
+        float Slider(string title, float v, float min, float max, string shown)
+        {
+            GUILayout.BeginHorizontal(GUILayout.Height(34));
+            GUILayout.Label(title, sMuted, GUILayout.Width(120));
+            var r = GUILayoutUtility.GetRect(200, 26, GUILayout.ExpandWidth(true), GUILayout.Height(26));
+            GUI.Box(new Rect(r.x, r.y + 9, r.width, 8), "", PillStyle(new Color(0.22f, 0.23f, 0.26f, 1f)));
+            float t = (v - min) / (max - min);
+            if (t > 0.01f) GUI.Box(new Rect(r.x, r.y + 9, Mathf.Max(8f, r.width * t), 8), "", PillStyle(Accent));
+            float nv = GUI.HorizontalSlider(new Rect(r.x, r.y + 4, r.width, 18), v, min, max, GUIStyle.none, SliderThumb());
+            GUILayout.Label(shown, Label(14, Text, FontStyle.Bold, TextAnchor.MiddleRight), GUILayout.Width(90));
+            GUILayout.EndHorizontal();
+            return nv;
         }
 
         bool Switch(string title, string desc, bool on)
@@ -413,16 +552,21 @@ namespace MSCCoop
             GUILayout.FlexibleSpace();
             var r = GUILayoutUtility.GetRect(56, 28, GUILayout.Width(56), GUILayout.Height(28));
             var tc = on ? Accent : new Color(0.28f, 0.29f, 0.32f, 1f);
-            GUI.DrawTexture(new Rect(r.x, r.y + 4, 56, 24), Round14(tc));
-            Dot(new Rect(on ? r.x + 34 : r.x + 4, r.y + 7, 18, 18), Color.white);
+            GUI.Box(new Rect(r.x, r.y + 2, 56, 26), "", PillStyle(tc));            // 9-sliced: round ends at any width
+            Dot(new Rect(on ? r.x + 32 : r.x + 4, r.y + 6, 18, 18), Color.white);
             if (GUI.Button(r, "", GUIStyle.none)) on = !on;
             GUILayout.EndHorizontal();
             GUILayout.Space(4);
             return on;
         }
 
-        static readonly Dictionary<Color, Texture2D> pills = new Dictionary<Color, Texture2D>();
-        static Texture2D Round14(Color c) { Texture2D t; if (!pills.TryGetValue(c, out t)) pills[c] = t = Round(c, 12); return t; }
+        static readonly Dictionary<Color, GUIStyle> pills = new Dictionary<Color, GUIStyle>();
+        static GUIStyle PillStyle(Color c)
+        {
+            GUIStyle st; if (pills.TryGetValue(c, out st)) return st;
+            st = new GUIStyle { normal = { background = Round(c, 13) }, border = new RectOffset(13, 13, 13, 13) };
+            pills[c] = st; return st;
+        }
 
         static string UiFile { get { return Path.Combine(Application.persistentDataPath, "MSCCoop_ui.txt"); } }
         static void SaveUiSettings() { try { File.WriteAllText(UiFile, (ShowNameTags ? "1" : "0") + (ShowChatOverlay ? "1" : "0") + (ShowToasts ? "1" : "0")); } catch { } }

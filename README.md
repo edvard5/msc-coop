@@ -19,7 +19,7 @@ Steam and play in the same Finland.
 All players need the same mod version; the launcher takes care of that. *Remove mod* in the launcher takes it out
 again and puts back any `doorstop_config.ini` another mod had.
 
-## What it does (0.10)
+## What it does (0.11)
 
 - Steam lobby for up to 8 players: host, invite, join by code or from the friends list; version check.
 - Joining loads the host's world: the host's save files are sent over; the joiner's own save is backed up and
@@ -63,9 +63,11 @@ again and puts back any `doorstop_config.ini` another mod had.
   game's own item creators run on each machine and the new item gets the same ID and position.
 - Items keep the same state for everyone: bottles left in a beer crate, food eaten, fuel in a can, items used up or
   hidden. Money is shared.
-- Proximity voice chat (Steam voice), from the speaker's character; open mic or push-to-talk (V), in F9.
+- Proximity voice chat from the speaker's character: Opus up to 128 kbit/s (default), RNNoise noise suppression,
+  microphone by key (hold or press), by voice (level slider over a live meter), always or off, microphone and voice
+  volumes, distance falloff, device choice and "hear myself" (F9 > Voice).
 - A modern in-game interface (F9): Play (host, join by code or invite, lobby code, players with talking
-  indicator), Character, Chat and Settings (voice chat, push to talk, name tags, chat overlay, notifications).
+  indicator), Character, Chat and Settings (name tags, chat overlay, notifications) and Voice.
   Notifications top right, a chat overlay with quick chat (F8), a status pill bottom left; scales with the screen.
 - A modern launcher: one window with status, PLAY, updates, game folder and the release notes.
 
@@ -96,3 +98,5 @@ game folder) and `MSCCoop-Launcher.exe`; the launcher compares the release tag w
 ## Credits
 
 [UnityDoorstop](https://github.com/NeighTools/UnityDoorstop) 3.4 by NeighTools (CC0) loads the mod.
+[Opus](https://opus-codec.org) 1.5.2 and [RNNoise](https://github.com/xiph/rnnoise) (BSD 3-Clause) for voice chat,
+built into `msccoop_voice.dll` by `native/build.sh`.

@@ -40,19 +40,38 @@ namespace MSCCoop
             var w = core.net.Writer(Msg.Appearance); w.Write(Character.Local.Serialize()); core.net.SendAll(w, true);
         }
 
-        // a copy of yourself standing in front of the camera while the character window is open
+        // a copy of yourself, filmed by its own camera into a picture shown in the Character tab. It stands far above the
+        // map so nothing else is in the shot, lit by a light of its own (it may be night outside).
+        static readonly Vector3 PreviewSpot = new Vector3(0f, 1500f, 0f);
+        public RenderTexture PreviewTexture { get; private set; }
+        Camera previewCam;
+        public float PreviewYaw = 180f;
+
         void UpdatePreview()
         {
             if (!Preview || !core.InGame || core.PlayerRoot == null)
             {
                 if (preview != null) { Destroy(preview.gameObject); preview = null; }
+                if (previewCam != null) previewCam.enabled = false;
                 return;
             }
-            if (preview == null) preview = RemotePlayer.Create("You", core.net.Me.m_SteamID, Character.Local);
-            var s = LocalSnap();
-            var cam = core.PlayerCamera != null ? core.PlayerCamera : core.PlayerRoot;
-            var fwd = Vector3.ProjectOnPlane(cam.forward, Vector3.up).normalized;
-            s.pos += fwd * 2.2f; s.yaw = Quaternion.LookRotation(-fwd).eulerAngles.y; s.pitch = 0f; s.veh = -1;
+            if (preview == null) { preview = RemotePlayer.Create("You", core.net.Me.m_SteamID, Character.Local); preview.HideTag = true; }
+            if (previewCam == null)
+            {
+                PreviewTexture = new RenderTexture(420, 600, 16);
+                var go = new GameObject("MSCCoop_PreviewCamera");
+                DontDestroyOnLoad(go);
+                previewCam = go.AddComponent<Camera>();
+                previewCam.targetTexture = PreviewTexture; previewCam.fieldOfView = 30f; previewCam.nearClipPlane = 0.1f; previewCam.farClipPlane = 20f;
+                previewCam.clearFlags = CameraClearFlags.SolidColor; previewCam.backgroundColor = new Color(0.13f, 0.135f, 0.155f, 1f);
+                var light = go.AddComponent<Light>(); light.type = LightType.Point; light.range = 8f; light.intensity = 1.3f;
+                var fill = new GameObject("fill"); fill.transform.parent = go.transform; fill.transform.localPosition = new Vector3(-1.5f, 1f, 0.5f);
+                var l2 = fill.AddComponent<Light>(); l2.type = LightType.Point; l2.range = 8f; l2.intensity = 0.6f;
+            }
+            previewCam.enabled = true;
+            previewCam.transform.position = PreviewSpot + new Vector3(0f, 1.0f, 3.1f);
+            previewCam.transform.LookAt(PreviewSpot + new Vector3(0f, 0.92f, 0f));
+            var s = new RemotePlayer.Snap { t = Time.realtimeSinceStartup, pos = PreviewSpot, yaw = PreviewYaw, pitch = 0f, veh = -1 };
             s.gesture = TestGesture != 0 ? TestGesture : (byte)LocalGesture(); // shows your own gestures too
             preview.Add(s, Time.realtimeSinceStartup);
         }
@@ -218,7 +237,8 @@ namespace MSCCoop
         float offset; bool haveOffset; float interval = 0.05f, lastSender = -1f, jitter;
         Transform nameTag; TextMesh tagText;
         Model model;
-        ulong id; Appearance look;
+        ulong id; Appearance look; string builtBody = null;
+        public bool HideTag;
         readonly List<GameObject> bodyParts = new List<GameObject>();
         Vector3 lastPos; float speed, phase; bool sitting;
         Players.Gesture gesture; float gestureBlend;
@@ -257,6 +277,7 @@ namespace MSCCoop
             foreach (var g in bodyParts) if (g != null) Destroy(g);
             bodyParts.Clear(); model = null;
             try { model = BuildModel(transform, id, look); } catch (Exception e) { Log.Error("BuildModel", e); }
+            builtBody = look != null ? look.Body : "";
             if (model != null) bodyParts.Add(model.body);
             else bodyParts.AddRange(BuildSimple(transform, id));
         }
@@ -264,8 +285,9 @@ namespace MSCCoop
         // a new look: same body only needs other textures, another body is rebuilt
         public void SetAppearance(Appearance a)
         {
-            var old = look; look = a ?? new Appearance();
-            if (model != null && model.body != null && old != null && old.SameBody(look)) Character.Dress(model.body, look);
+            look = a ?? new Appearance();
+            // compare with the body actually built (the look object may be the very same one, changed in place)
+            if (model != null && model.body != null && builtBody == look.Body) Character.Dress(model.body, look);
             else BuildBody();
         }
 
@@ -413,7 +435,7 @@ namespace MSCCoop
             if ((gesture & Players.Gesture.Crouch) != 0 && !sitting) transform.position -= Vector3.up * 0.35f;
             Animate(Mathf.Lerp(a.pitch, b.pitch, k), dt);
 
-            nameTag.gameObject.SetActive(Core.ShowNameTags);
+            nameTag.gameObject.SetActive(Core.ShowNameTags && !HideTag);
             tagText.color = Core.I != null && Core.I.voiceChat != null && Core.I.voiceChat.IsTalking(id) ? new Color(0.45f, 1f, 0.55f) : Color.white; // talking
             var cam = Camera.main;
             if (cam != null)
