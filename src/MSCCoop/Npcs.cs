@@ -91,10 +91,10 @@ namespace MSCCoop
                 if (core.players.NearestRemote(n.tr.position) > Range) continue;
                 batch.Add(n);
             }
-            for (int i = 0; i < batch.Count; i += 40)
+            for (int i = 0; i < batch.Count; i += 22) // 22 x 48 bytes: under Steam's 1200-byte unreliable limit
             {
                 var w = core.net.Writer(Msg.NpcState);
-                int c = Math.Min(40, batch.Count - i);
+                int c = Math.Min(22, batch.Count - i);
                 w.Write(Time.realtimeSinceStartup); w.Write((byte)c);
                 for (int k = 0; k < c; k++)
                 {

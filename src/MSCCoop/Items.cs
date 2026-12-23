@@ -15,7 +15,7 @@ namespace MSCCoop
     public class Items : MonoBehaviour
     {
         const float SendInterval = 1f / 15f;
-        const int MaxPerPacket = 40;
+        const int MaxPerPacket = 18; // 18 x 56 bytes stays under Steam's 1200-byte limit for unreliable messages
 
         public class Item
         {
@@ -54,6 +54,7 @@ namespace MSCCoop
             core.net.On(Msg.ItemSnapRequest, (m, r) => { if (core.net.IsHost) { SendSnapshot(m.Id); core.vehicles.SendSnapshot(m.Id); } });
             core.net.On(Msg.ItemSnap, OnSnapshot);
             core.net.On(Msg.ItemVar, OnItemVar);
+            core.net.On(Msg.ItemReconcile, OnReconcile);
             core.net.On(Msg.ItemActive, OnItemActive);
             core.net.On(Msg.ItemGone, (m, r) =>
             {
@@ -152,6 +153,7 @@ namespace MSCCoop
                 AutoClaim(now);
                 if (now >= nextSend) { nextSend = now + SendInterval; SendOwned(); }
                 if (now >= nextVars) { nextVars = now + 0.5f; WatchVars(); }
+                if (core.net.IsHost && now >= nextReconcile) { nextReconcile = now + 15f; SendReconcile(); }
                 foreach (var it in byId.Values)
                     if (it.following && now - it.lastRecv > 1.5f) Release(it, true); // owner went quiet without a rest message
             }
@@ -316,6 +318,43 @@ namespace MSCCoop
             Item it; if (!byId.TryGetValue(id, out it) || it.go == null) return;
             it.lastActive = on;
             if (it.go.activeSelf != on) { it.go.SetActive(on); Log.Info(m.Name + (on ? " brought back " : " used up ") + it.go.name); }
+        }
+
+        // ---------------- slow self-correction: the host's resting items near other players ----------------
+        float nextReconcile;
+
+        void SendReconcile()
+        {
+            var list = byId.Values.Where(i => i.rb != null && !i.gone && i.owner == Me && !i.moving && !i.following && i != held && !Installed(i)
+                                              && core.players.NearestRemote(i.tr.position) < 150f).ToList();
+            for (int i = 0; i < list.Count; i += 150)
+            {
+                var w = core.net.Writer(Msg.ItemReconcile);
+                int n = Math.Min(150, list.Count - i);
+                w.Write((short)n);
+                for (int k = 0; k < n; k++) { var it = list[i + k]; w.Write(it.id); Players.W(w, it.tr.position); WQ(w, it.tr.rotation); }
+                core.net.SendAll(w, false);
+            }
+        }
+
+        void OnReconcile(Member m, BinaryReader r)
+        {
+            if (!m.IsHost || !core.InGame) return;
+            int n = r.ReadInt16(), fixedCount = 0;
+            for (int k = 0; k < n; k++)
+            {
+                int id = r.ReadInt32(); var pos = Players.R(r); var rot = RQ(r);
+                Item it;
+                if (!byId.TryGetValue(id, out it) || it.rb == null || it.gone) continue;
+                // only items the host is in charge of and nobody is using here
+                if (it.owner != m.Id.m_SteamID || it.following || it == held || it.moving || Installed(it)) continue;
+                if (!it.rb.isKinematic && !it.rb.IsSleeping() && it.rb.velocity.sqrMagnitude > 0.01f) continue; // moving here right now
+                if ((it.tr.position - pos).sqrMagnitude < 0.25f * 0.25f) continue;
+                it.tr.position = pos; it.tr.rotation = rot;
+                if (!it.rb.isKinematic) { it.rb.velocity = Vector3.zero; it.rb.angularVelocity = Vector3.zero; it.rb.Sleep(); }
+                fixedCount++;
+            }
+            if (fixedCount > 0) Log.Info("items corrected to the host's positions: " + fixedCount);
         }
 
         void SendRest(Item it)

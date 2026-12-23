@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace MSCCoop
 {
-    public enum Msg : byte { Hello = 1, PlayerState = 2, Chat = 3, VehicleState = 4, VehicleRelease = 5, SaveRequest = 6, SaveChunk = 7, ItemState = 8, ItemRest = 9, ItemClaim = 10, ItemSnapRequest = 11, ItemSnap = 12, WorldState = 13, PartAssemble = 14, PartRemove = 15, VehicleSnap = 16, Appearance = 17, BoltStep = 18, Voice = 19, Interact = 20, VoiceData = 21, Money = 22, ItemGone = 23, HostState = 24, TimeSkip = 25, NpcState = 26, ItemVar = 27, ItemActive = 28, Spawn = 29, Ping = 30, Pong = 31, Kick = 32 }
+    public enum Msg : byte { Hello = 1, PlayerState = 2, Chat = 3, VehicleState = 4, VehicleRelease = 5, SaveRequest = 6, SaveChunk = 7, ItemState = 8, ItemRest = 9, ItemClaim = 10, ItemSnapRequest = 11, ItemSnap = 12, WorldState = 13, PartAssemble = 14, PartRemove = 15, VehicleSnap = 16, Appearance = 17, BoltStep = 18, Voice = 19, Interact = 20, VoiceData = 21, Money = 22, ItemGone = 23, HostState = 24, TimeSkip = 25, NpcState = 26, ItemVar = 27, ItemActive = 28, Spawn = 29, Ping = 30, Pong = 31, Kick = 32, ItemReconcile = 33 }
 
     public class Member
     {
@@ -22,6 +22,7 @@ namespace MSCCoop
     public class Net
     {
         public const int MaxPlayers = 8;
+        public const int MaxUnreliable = 1150;
         const int Channel = 0;
         readonly Core core;
         public bool SteamReady { get; private set; }
@@ -303,7 +304,8 @@ namespace MSCCoop
             if (!InLobby) return;
             var ms = (MemoryStream)w.BaseStream;
             var data = ms.GetBuffer(); uint len = (uint)ms.Length;
-            var mode = reliable ? EP2PSend.k_EP2PSendReliable : EP2PSend.k_EP2PSendUnreliableNoDelay;
+            // Steam drops unreliable messages over 1200 bytes without a word: send those reliably instead
+            var mode = reliable || len > MaxUnreliable ? EP2PSend.k_EP2PSendReliable : EP2PSend.k_EP2PSendUnreliableNoDelay;
             Dev.Packet(true, "all", data, (int)len);
             foreach (var m in Members)
                 if (!m.IsMe && SteamNetworking.SendP2PPacket(m.Id, data, len, mode, Channel)) m.sent++;
@@ -313,7 +315,7 @@ namespace MSCCoop
         {
             var ms = (MemoryStream)w.BaseStream;
             Dev.Packet(true, to.m_SteamID.ToString(), ms.GetBuffer(), (int)ms.Length);
-            SteamNetworking.SendP2PPacket(to, ms.GetBuffer(), (uint)ms.Length, reliable ? EP2PSend.k_EP2PSendReliable : EP2PSend.k_EP2PSendUnreliableNoDelay, Channel);
+            SteamNetworking.SendP2PPacket(to, ms.GetBuffer(), (uint)ms.Length, reliable || ms.Length > MaxUnreliable ? EP2PSend.k_EP2PSendReliable : EP2PSend.k_EP2PSendUnreliableNoDelay, Channel);
         }
 
         void LogStats()
