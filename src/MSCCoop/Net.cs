@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace MSCCoop
 {
-    public enum Msg : byte { Hello = 1, PlayerState = 2, Chat = 3, VehicleState = 4, VehicleRelease = 5, SaveRequest = 6, SaveChunk = 7, ItemState = 8, ItemRest = 9, ItemClaim = 10, ItemSnapRequest = 11, ItemSnap = 12, WorldState = 13, PartAssemble = 14, PartRemove = 15, VehicleSnap = 16, Appearance = 17, BoltStep = 18, Voice = 19, Interact = 20, VoiceData = 21, Money = 22, ItemGone = 23, HostState = 24, TimeSkip = 25, NpcState = 26, ItemVar = 27, ItemActive = 28, Spawn = 29 }
+    public enum Msg : byte { Hello = 1, PlayerState = 2, Chat = 3, VehicleState = 4, VehicleRelease = 5, SaveRequest = 6, SaveChunk = 7, ItemState = 8, ItemRest = 9, ItemClaim = 10, ItemSnapRequest = 11, ItemSnap = 12, WorldState = 13, PartAssemble = 14, PartRemove = 15, VehicleSnap = 16, Appearance = 17, BoltStep = 18, Voice = 19, Interact = 20, VoiceData = 21, Money = 22, ItemGone = 23, HostState = 24, TimeSkip = 25, NpcState = 26, ItemVar = 27, ItemActive = 28, Spawn = 29, Ping = 30, Pong = 31, Kick = 32 }
 
     public class Member
     {
@@ -15,6 +15,7 @@ namespace MSCCoop
         public string Version;
         public bool IsHost, IsMe;
         public int sent, recv; // traffic counters for the log
+        public int PingMs = -1;
     }
 
     // Steam lobby + P2P transport. Everyone sends to everyone (small groups), host = lobby owner.
@@ -41,7 +42,7 @@ namespace MSCCoop
         Callback<P2PSessionRequest_t> cbP2P;
         Callback<LobbyDataUpdate_t> cbData;
         byte[] buf = new byte[64 * 1024];
-        float nextStats;
+        float nextStats, nextPing;
         float nextHello, nextMemberRefresh;
         readonly Dictionary<Msg, Action<Member, BinaryReader>> handlers = new Dictionary<Msg, Action<Member, BinaryReader>>();
         string pendingJoin;
@@ -64,6 +65,11 @@ namespace MSCCoop
                 if (m.Version != Core.Version) core.Chat("* " + m.Name + " has MSC Co-op " + m.Version + " (you: " + Core.Version + "). Update both through the launcher.");
             });
             On(Msg.Chat, (m, r) => core.Chat(m.Name + ": " + r.ReadString()));
+            // round trip time, shown in the F9 player list
+            On(Msg.Ping, (m, r) => { float t = r.ReadSingle(); var w = Writer(Msg.Pong); w.Write(t); SendTo(m.Id, w, false); });
+            On(Msg.Pong, (m, r) => { float t = r.ReadSingle(); int ms = (int)((Time.realtimeSinceStartup - t) * 1000f); m.PingMs = m.PingMs < 0 ? ms : (m.PingMs * 3 + ms) / 4; });
+            // the host removed us from the lobby
+            On(Msg.Kick, (m, r) => { if (!m.IsHost) return; core.Chat("* " + m.Name + " removed you from the lobby"); Leave(); });
         }
 
         public void On(Msg type, Action<Member, BinaryReader> h) { handlers[type] = h; }
@@ -128,7 +134,7 @@ namespace MSCCoop
         {
             if (InLobby) SteamMatchmaking.LeaveLobby(lobby);
             foreach (var m in Members) if (!m.IsMe) SteamNetworking.CloseP2PSessionWithUser(m.Id);
-            lobby = CSteamID.Nil;
+            lobby = CSteamID.Nil; hostAtJoin = CSteamID.Nil;
             Members.Clear();
             try { SteamFriends.ClearRichPresence(); } catch { }
             Status = "Not connected";
@@ -138,6 +144,13 @@ namespace MSCCoop
             core.players.Clear();
             core.vehicles.Clear();
             core.items.Clear();
+        }
+
+        public void Kick(Member m)
+        {
+            if (!IsHost || m.IsMe) return;
+            var w = Writer(Msg.Kick); SendTo(m.Id, w, true);
+            core.Chat("* removed " + m.Name + " from the lobby");
         }
 
         public void InviteOverlay() { if (InLobby) SteamFriends.ActivateGameOverlayInviteDialog(lobby); }
@@ -168,9 +181,18 @@ namespace MSCCoop
             }
             lobby = new CSteamID(p.m_ulSteamIDLobby);
             string ver = SteamMatchmaking.GetLobbyData(lobby, "msccoop");
-            if (ver != "" && ver != Core.Version) core.Chat("* the host has MSC Co-op " + ver + ", you have " + Core.Version + ". Update both through the launcher.");
+            if (ver != "" && !SameMinor(ver, Core.Version) && SteamMatchmaking.GetLobbyOwner(lobby) != Me)
+            {
+                // different features on each side would half work: don't join
+                core.Chat("* the host has MSC Co-op " + ver + " and you have " + Core.Version + ": both need the same version. Restart the launcher to update.");
+                Leave();
+                Status = "Version mismatch (host " + ver + ")";
+                return;
+            }
+            if (ver != "" && ver != Core.Version) core.Chat("* the host has MSC Co-op " + ver + ", you have " + Core.Version + " (small difference, joining)");
             try { SteamFriends.SetRichPresence("connect", "+connect_lobby " + lobby.m_SteamID); } catch { }
             Status = IsHost ? "Hosting" : "Connected";
+            hostAtJoin = SteamMatchmaking.GetLobbyOwner(lobby);
             RefreshMembers();
             nextHello = 0;
             core.Chat("* joined lobby " + LobbyCode);
@@ -178,10 +200,27 @@ namespace MSCCoop
             if (!IsHost) core.save.Request(SteamMatchmaking.GetLobbyOwner(lobby));
         }
 
+        CSteamID hostAtJoin = CSteamID.Nil;
+
+        static bool SameMinor(string a, string b)
+        {
+            var x = a.Split('.'); var y = b.Split('.');
+            return x.Length >= 2 && y.Length >= 2 && x[0] == y[0] && x[1] == y[1];
+        }
+
         void RefreshMembers()
         {
             if (!InLobby) return;
             var owner = SteamMatchmaking.GetLobbyOwner(lobby);
+            // the host left: Steam would make us the owner of a world that isn't ours. Leave instead.
+            if (hostAtJoin.m_SteamID != 0 && hostAtJoin != Me && owner != hostAtJoin)
+            {
+                var hostName = SteamFriends.GetFriendPersonaName(hostAtJoin);
+                Leave();
+                core.Chat("* " + hostName + " (the host) left. You can keep playing here offline; your own save comes back when you quit.");
+                Status = "Host left";
+                return;
+            }
             int n = SteamMatchmaking.GetNumLobbyMembers(lobby);
             var now = new List<Member>();
             for (int i = 0; i < n; i++)
@@ -217,6 +256,7 @@ namespace MSCCoop
             if (!InLobby) return;
             if (Time.realtimeSinceStartup > nextMemberRefresh) { nextMemberRefresh = Time.realtimeSinceStartup + 2f; RefreshMembers(); }
             if (Time.realtimeSinceStartup > nextStats) { nextStats = Time.realtimeSinceStartup + 10f; LogStats(); }
+            if (Time.realtimeSinceStartup > nextPing) { nextPing = Time.realtimeSinceStartup + 2f; var w = Writer(Msg.Ping); w.Write(Time.realtimeSinceStartup); SendAll(w, false); }
             if (Time.realtimeSinceStartup > nextHello)
             {
                 nextHello = Time.realtimeSinceStartup + 5f;

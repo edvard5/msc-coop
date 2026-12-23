@@ -314,8 +314,10 @@ namespace MSCCoop
                 GUILayout.Label(m.Name, sName, GUILayout.ExpandWidth(true));
                 GUILayout.FlexibleSpace();
                 if (m.Version != null && m.Version != Version) GUILayout.Label("version " + m.Version + " - update", Label(13, Danger, FontStyle.Bold), GUILayout.ExpandWidth(false));
+                if (!m.IsMe && m.PingMs >= 0) GUILayout.Label(m.PingMs + " ms   ", Label(13, m.PingMs < 80 ? Good : m.PingMs < 180 ? Accent : Danger), GUILayout.ExpandWidth(false));
                 if (m.IsHost) GUILayout.Label("HOST", Label(12, Accent, FontStyle.Bold), GUILayout.ExpandWidth(false));
                 if (m.IsMe) GUILayout.Label("  YOU", Label(12, Muted, FontStyle.Bold), GUILayout.ExpandWidth(false));
+                if (net.IsHost && !m.IsMe && GUILayout.Button("Kick", sBtnDanger, GUILayout.Width(64), GUILayout.Height(30))) net.Kick(m);
                 GUILayout.EndHorizontal();
                 GUILayout.Space(6);
             }

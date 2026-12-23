@@ -29,6 +29,7 @@ namespace MSCCoop
             public Interp interp = new Interp();
             public Vector3 lastVel, lastAng;
             public GameObject go; public bool gone;
+            public bool naturalKinematic; // as the game had it when we first saw it
             public Vector3 lastSentPos;
             // the item's own state (bottles left in a crate, how much is eaten, fuel in a can...) and whether it is shown
             public PlayMakerFSM[] fsms; public Dictionary<string, float> vars; public bool lastActive = true;
@@ -83,7 +84,7 @@ namespace MSCCoop
                 int id = Ids.Of(rb.gameObject); // a part detached later keeps the id it got while attached
                 Item old;
                 if (byId.TryGetValue(id, out old)) { if (old.rb != null) continue; byRb.Remove(old.rb); } // same object, new rigidbody (re-detached)
-                var it = new Item { id = id, rb = rb, tr = rb.transform, go = rb.gameObject, owner = old != null ? old.owner : HostId() };
+                var it = new Item { id = id, rb = rb, tr = rb.transform, go = rb.gameObject, owner = old != null ? old.owner : HostId(), naturalKinematic = rb.isKinematic };
                 byId[id] = it; byRb[rb] = it; added++;
             }
             // rigidbodies the game destroyed (part bolted on): forget the rigidbody, keep the id
@@ -367,7 +368,9 @@ namespace MSCCoop
         {
             it.following = false;
             if (it.rb == null) return;
-            it.rb.isKinematic = it.wasKinematic;
+            // back to normal physics: frozen only if the game itself keeps it frozen (bolted on), never because it happened
+            // to be in a hand when the playback started
+            it.rb.isKinematic = Installed(it) ? it.wasKinematic : it.naturalKinematic;
             if (!it.rb.isKinematic)
             {
                 it.rb.velocity = keepMomentum ? it.lastVel : Vector3.zero;
