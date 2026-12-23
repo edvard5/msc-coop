@@ -15,7 +15,10 @@ namespace MSCCoop
     {
         public bool Allowed;                 // the host's switch, as everyone has it
         Core core;
-        class Entry { public string name, key; public GameObject tmpl; }
+        class Entry { public string name, key; public GameObject tmpl; public bool vehicle; }
+        class SpawnedVehicle { public string tmpl; public int index; public GameObject go; public Vector3 pos; public Quaternion rot; public float holdUntil; }
+        readonly List<SpawnedVehicle> spawnedVehicles = new List<SpawnedVehicle>(); // made this session (host: sent to joiners)
+        int nextVehicle = Vehicles.FirstSpawned;
         List<Entry> catalog;
         Dictionary<string, Entry> byKey;
         static int counter;
@@ -25,11 +28,17 @@ namespace MSCCoop
             core = Core.I;
             core.net.On(Msg.SpawnerAllowed, (m, r) => { bool on = r.ReadBoolean(); if (m.IsHost) { if (on != Allowed) core.Toast(on ? "The host switched the item spawner on (F9)." : "The host switched the item spawner off."); Allowed = on; } });
             core.net.On(Msg.DevSpawn, OnDevSpawn);
+            core.net.On(Msg.VehicleSpawn, OnVehicleSpawn);
+            core.net.On(Msg.VehicleSpawnAsk, (m, r) =>
+            {
+                string tmpl = r.ReadString(); var pos = Players.R(r); var rot = new Quaternion(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                if (core.net.IsHost && Allowed) HostSpawnVehicle(tmpl, pos, rot);
+            });
         }
 
         public void OnScene(bool inGame)
         {
-            catalog = null; byKey = null;
+            catalog = null; byKey = null; spawnedVehicles.Clear(); nextVehicle = Vehicles.FirstSpawned;
             foreach (var t in thumbs.Values) if (t != null) Destroy(t);
             thumbs.Clear(); thumbQueue.Clear(); thumbQueued.Clear();
         }
@@ -45,8 +54,16 @@ namespace MSCCoop
         // a player joined: tell them how the switch is
         public void SendState(Steamworks.CSteamID to)
         {
-            if (!core.net.IsHost || !Allowed) return;
-            var w = core.net.Writer(Msg.SpawnerAllowed); w.Write(true); core.net.SendTo(to, w, true);
+            if (!core.net.IsHost) return;
+            if (Allowed) { var w = core.net.Writer(Msg.SpawnerAllowed); w.Write(true); core.net.SendTo(to, w, true); }
+            // vehicles made this session, where they are now
+            foreach (var sv in spawnedVehicles)
+            {
+                if (sv.go == null) continue;
+                var w = core.net.Writer(Msg.VehicleSpawn);
+                w.Write(sv.tmpl); w.Write(sv.index); Players.W(w, sv.go.transform.position); var q = sv.go.transform.rotation; w.Write(q.x); w.Write(q.y); w.Write(q.z); w.Write(q.w);
+                core.net.SendTo(to, w, true);
+            }
         }
 
         // parts keep their numbers (main bearing1, 2 and 3 go in different places); consumables don't (beer12 is a beer)
@@ -76,6 +93,16 @@ namespace MSCCoop
                 seen[e.key] = e; catalog.Add(e); byKey[e.key] = e;
             }
             catalog.Sort((a, b) => string.Compare(a.name, b.name, StringComparison.OrdinalIgnoreCase));
+            // whole vehicles first
+            int vi = 0;
+            foreach (var vn in Vehicles.Spawnable)
+            {
+                var g = GameObject.Find(vn);
+                if (g == null) continue;
+                var nice = vn.Split('(')[0].Replace("_", " ").Trim(); if (nice.Length == 0) nice = vn;
+                var e = new Entry { name = "[car] " + nice, key = "vehicle:" + vn, tmpl = g, vehicle = true };
+                catalog.Insert(vi++, e); byKey[e.key] = e;
+            }
             Log.Info("spawner: " + catalog.Count + " kinds of items");
             return Catalog();
         }
@@ -86,6 +113,15 @@ namespace MSCCoop
             Catalog();
             Entry e; if (!byKey.TryGetValue(key, out e) || e.tmpl == null) { core.Toast("Can't spawn that here."); return; }
             var cam = Camera.main != null ? Camera.main.transform : core.PlayerRoot;
+            if (e.vehicle)
+            {
+                var f = cam.forward; f.y = 0f; if (f.sqrMagnitude < 0.01f) f = Vector3.forward; f.Normalize();
+                var vpos = core.PlayerRoot.position + f * 7f + Vector3.up * 1.5f;
+                var vrot = Quaternion.LookRotation(Vector3.Cross(f, Vector3.up)); // side on, in front of you
+                if (core.net.IsHost || !core.net.InLobby) HostSpawnVehicle(e.tmpl.name, vpos, vrot);
+                else { var w = core.net.Writer(Msg.VehicleSpawnAsk); w.Write(e.tmpl.name); Players.W(w, vpos); w.Write(vrot.x); w.Write(vrot.y); w.Write(vrot.z); w.Write(vrot.w); core.net.SendTo(core.net.HostId, w, true); }
+                return;
+            }
             var fwd = cam.forward; fwd.y = 0f; if (fwd.sqrMagnitude < 0.01f) fwd = Vector3.forward; fwd.Normalize();
             var pos = core.PlayerRoot.position + fwd * 1.4f + Vector3.up * 1.2f;
             var rot = Quaternion.LookRotation(fwd);
@@ -119,8 +155,22 @@ namespace MSCCoop
             return null;
         }
 
+        float nextNoSave;
         void Update()
         {
+            // the first moments: anything of the original's that still puts it somewhere else is undone
+            foreach (var sv in spawnedVehicles)
+                if (sv.go != null && Time.realtimeSinceStartup < sv.holdUntil && (sv.go.transform.position - sv.pos).sqrMagnitude > 1f)
+                {
+                    sv.go.transform.position = sv.pos; sv.go.transform.rotation = sv.rot;
+                    var rb = sv.go.GetComponent<Rigidbody>(); if (rb != null && !rb.isKinematic) { rb.velocity = Vector3.zero; rb.angularVelocity = Vector3.zero; }
+                }
+            // parts of a copy that wake up later load their logic then: keep their saving off too
+            if (spawnedVehicles.Count > 0 && Time.realtimeSinceStartup > nextNoSave)
+            {
+                nextNoSave = Time.realtimeSinceStartup + 3f;
+                foreach (var sv in spawnedVehicles) if (sv.go != null) NoSaving(sv.go);
+            }
             if (thumbQueue.Count == 0 || catalog == null) return;
             for (int n = 0; n < 3 && thumbQueue.Count > 0; n++)
             {
@@ -200,6 +250,68 @@ namespace MSCCoop
             var rb = go.GetComponent<Rigidbody>();
             if (rb != null) { rb.isKinematic = false; rb.velocity = Vector3.zero; rb.angularVelocity = Vector3.zero; }
             return go;
+        }
+
+        // ---------------- vehicles ----------------
+        // The host hands out the sync index so every game files the copy under the same one.
+        void HostSpawnVehicle(string tmpl, Vector3 pos, Quaternion rot)
+        {
+            if (nextVehicle > 120) { core.Toast("Too many spawned vehicles."); return; }
+            int index = nextVehicle++;
+            var go = MakeVehicle(tmpl, index, pos, rot);
+            if (go == null) return;
+            if (core.net.InLobby)
+            {
+                var w = core.net.Writer(Msg.VehicleSpawn);
+                w.Write(tmpl); w.Write(index); Players.W(w, pos); w.Write(rot.x); w.Write(rot.y); w.Write(rot.z); w.Write(rot.w);
+                core.net.SendAll(w, true);
+            }
+        }
+
+        void OnVehicleSpawn(Member m, BinaryReader r)
+        {
+            string tmpl = r.ReadString(); int index = r.ReadInt32(); var pos = Players.R(r); var rot = new Quaternion(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+            if (!m.IsHost || !core.InGame || core.vehicles.Get(index) != null) return;
+            MakeVehicle(tmpl, index, pos, rot);
+        }
+
+        GameObject MakeVehicle(string tmpl, int index, Vector3 pos, Quaternion rot)
+        {
+            var src = GameObject.Find(tmpl);
+            if (src == null) { Log.Info("spawner: no " + tmpl + " here to copy"); return null; }
+            var go = (GameObject)Instantiate(src, pos, rot);
+            go.name = tmpl + " (spawned " + (index - Vehicles.FirstSpawned + 1) + ")";
+            // the copy must never save: it would write over the original's place and state
+            int off = NoSaving(go);
+            var rb = go.GetComponent<Rigidbody>();
+            if (rb != null) { rb.velocity = Vector3.zero; rb.angularVelocity = Vector3.zero; }
+            core.vehicles.AddSpawned(go, index, tmpl);
+            spawnedVehicles.Add(new SpawnedVehicle { tmpl = tmpl, index = index, go = go, pos = pos, rot = rot, holdUntil = Time.realtimeSinceStartup + 3f });
+            Log.Info("spawned vehicle " + go.name + " (index " + index + ", " + off + " save actions off)");
+            core.Toast("Spawned " + tmpl.Split('(')[0].Trim() + " (not saved)");
+            return go;
+        }
+
+        static int NoSaving(GameObject go)
+        {
+            int off = 0;
+            foreach (var f in go.GetComponentsInChildren<PlayMakerFSM>(true))
+            {
+                if (!f.gameObject.activeInHierarchy) continue; // not loaded yet (and can't save while off): checked again later
+                try
+                {
+                    foreach (var st in f.FsmStates)
+                        foreach (var a in st.Actions)
+                        {
+                            if (a == null || !a.Enabled) continue;
+                            var tn = a.GetType().Name;
+                            // never save (it would overwrite the original), never load the original's place
+                            if (tn.StartsWith("Save") || tn.StartsWith("ES2Save") || tn == "LoadTransform" || tn == "LoadVector3" && st.Name.ToLower().Contains("load")) { a.Enabled = false; off++; }
+                        }
+                }
+                catch { }
+            }
+            return off;
         }
 
         void OnDevSpawn(Member m, BinaryReader r)

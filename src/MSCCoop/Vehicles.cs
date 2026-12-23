@@ -21,7 +21,7 @@ namespace MSCCoop
 
         class Veh
         {
-            public int index;
+            public int index; public string name;
             public Transform tr;
             public Rigidbody rb;
             public Drivetrain dt;
@@ -83,14 +83,24 @@ namespace MSCCoop
                 if (Get_(i) != null) continue;
                 var go = GameObject.Find(Names[i]);
                 if (go == null) continue;
-                var wh = go.GetComponentsInChildren<Wheel>(true);
-                var joints = JointPaths.Select(pth => go.transform.Find(pth)).Where(t => t != null).ToArray();
-                var dtrig = go.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "DriveTrigger");
-                vehs.Add(new Veh { index = i, tr = go.transform, rb = go.GetComponent<Rigidbody>(), dt = go.GetComponent<Drivetrain>(), wheels = wh, wheelRot = new float[wh.Length], wheelLast = new Vector3[wh.Length],
-                                   joints = joints, jointRot = new Quaternion[joints.Length], driveTrigger = dtrig != null ? dtrig.gameObject : null });
-                Log.Info("vehicle found: " + Names[i] + (dtrig != null ? "" : " (no DriveTrigger: can't block a second driver)"));
+                Add(go, i, Names[i]);
             }
         }
+
+        void Add(GameObject go, int i, string name)
+        {
+            var wh = go.GetComponentsInChildren<Wheel>(true);
+            var joints = JointPaths.Select(pth => go.transform.Find(pth)).Where(t => t != null).ToArray();
+            var dtrig = go.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "DriveTrigger");
+            vehs.Add(new Veh { index = i, name = name, tr = go.transform, rb = go.GetComponent<Rigidbody>(), dt = go.GetComponent<Drivetrain>(), wheels = wh, wheelRot = new float[wh.Length], wheelLast = new Vector3[wh.Length],
+                               joints = joints, jointRot = new Quaternion[joints.Length], driveTrigger = dtrig != null ? dtrig.gameObject : null });
+            Log.Info("vehicle found: " + name + (dtrig != null ? "" : " (no DriveTrigger: can't block a second driver)"));
+        }
+
+        // a vehicle made during the session (the spawner): synced like the others under an index the host gave it
+        public const int FirstSpawned = 20;
+        public void AddSpawned(GameObject go, int index, string name) { if (Get_(index) == null) Add(go, index, name + " #" + (index - FirstSpawned + 1)); }
+        public static string[] Spawnable { get { return Names.Where(n => !n.StartsWith("SATSUMA")).ToArray(); } } // the Satsuma's parts live outside it
 
         public void Clear() { foreach (var v in vehs) if (v.held) Release(v, false); }
         public void OnMemberLeft(CSteamID id) { foreach (var v in vehs) { if (v.driver == id.m_SteamID) Release(v, true); if (v.remoteDriver == id.m_SteamID) v.remoteDriver = 0; } }
@@ -113,12 +123,12 @@ namespace MSCCoop
             Playback();
             try
             {
-                if (vehs.Count < Names.Length && Time.realtimeSinceStartup > nextFind) { nextFind = Time.realtimeSinceStartup + 5f; FindMissing(); }
+                if (vehs.Count(x => x.index < Names.Length) < Names.Length && Time.realtimeSinceStartup > nextFind) { nextFind = Time.realtimeSinceStartup + 5f; FindMissing(); }
                 int now = LocalDrivingIndex();
                 if (now != drivingIndex)
                 {
                     drivingIndex = now;
-                    if (now >= 0) { var v = Get_(now); if (v != null && v.held) Release(v, false); Log.Info("driving " + Names[now]); }
+                    if (now >= 0) { var v = Get_(now); if (v != null && v.held) Release(v, false); { var dv = Get_(now); Log.Info("driving " + (dv != null ? dv.name : "?")); } }
                 }
                 float t = Time.realtimeSinceStartup;
                 bool canClaim = core.net.InLobby && t - sceneStart > 15f && core.PlayerRoot != null;
@@ -130,7 +140,7 @@ namespace MSCCoop
                     // nobody drives it but it moves here (pushed, lifted, towed, rolling): our physics result is the one to show
                     else if (canClaim && !v.held && !v.streaming && moving && v.remoteDriver == 0 && (v.tr.position - core.PlayerRoot.position).sqrMagnitude < 40f * 40f
                              && (v.tr.position - core.PlayerRoot.position).magnitude < core.players.NearestRemote(v.tr.position)) // the closest player moved it
-                    { v.streaming = true; Log.Info("taking over " + Names[v.index] + " (moving near us)"); }
+                    { v.streaming = true; Log.Info("taking over " + v.name + " (moving near us)"); }
                     if (v.streaming && !driving)
                     {
                         if (moving) v.stillSince = t;
@@ -146,7 +156,7 @@ namespace MSCCoop
                 // someone else is in the driver's seat: you can't get in to drive it as well
                 foreach (var v in vehs)
                 {
-                    if (v.remoteDriver != 0 && t > v.remoteDriverUntil) { v.remoteDriver = 0; Log.Info(Names[v.index] + " is free"); }
+                    if (v.remoteDriver != 0 && t > v.remoteDriverUntil) { v.remoteDriver = 0; Log.Info(v.name + " is free"); }
                     if (v.driveTrigger != null)
                     {
                         bool block = v.remoteDriver != 0 && v.index != drivingIndex;
@@ -222,11 +232,11 @@ namespace MSCCoop
             bool theyDrive = r.ReadBoolean();
             if (v != null && theyDrive)
             {
-                if (v.remoteDriver != m.Id.m_SteamID) Log.Info(m.Name + " is driving " + Names[index]);
+                if (v.remoteDriver != m.Id.m_SteamID) Log.Info(m.Name + " is driving " + v.name);
                 v.remoteDriver = m.Id.m_SteamID; v.remoteDriverUntil = Time.realtimeSinceStartup + 1.5f;
             }
             if (v == null || v.rb == null || index == drivingIndex) return; // we drive it ourselves
-            if (v.streaming) { v.streaming = false; Log.Info(m.Name + " took over " + Names[index]); } // they simulate it now
+            if (v.streaming) { v.streaming = false; Log.Info(m.Name + " took over " + v.name); } // they simulate it now
             float now = Time.realtimeSinceStartup;
             if (v.driver != m.Id.m_SteamID) { v.buf.Clear(); v.haveOffset = false; v.lastSender = -1f; v.driver = m.Id.m_SteamID; }
             if (v.lastSender >= 0f)
@@ -248,7 +258,7 @@ namespace MSCCoop
                 // pause it and feed it the driver's rpm/throttle so the engine sound plays
                 if (v.dt != null) { v.dtWasEnabled = v.dt.enabled; v.dt.enabled = false; }
                 for (int i = 0; i < v.wheels.Length; i++) v.wheelLast[i] = v.wheels[i].transform.position;
-                Log.Info(m.Name + " moves " + Names[index]);
+                Log.Info(m.Name + " moves " + v.name);
             }
         }
 
