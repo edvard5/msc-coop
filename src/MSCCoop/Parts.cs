@@ -55,15 +55,24 @@ namespace MSCCoop
                 string n = fsm.FsmName;
                 try
                 {
-                    if (n == "Assembly" || n == "Assemble") { if (HookAssemble(fsm)) a++; else failed++; }
-                    else if (n == "Removal") { if (HookRemove(fsm)) rm++; else failed++; }
-                    else if (n == "Screw") { if (HookBolt(fsm)) b++; else failed++; }
+                    if (n == "Assembly" || n == "Assemble") { if (HookAssemble(fsm)) a++; else Skipped(fsm, ref failed); }
+                    else if (n == "Removal") { if (HookRemove(fsm)) rm++; else Skipped(fsm, ref failed); }
+                    else if (n == "Screw") { if (HookBolt(fsm)) b++; else Skipped(fsm, ref failed); }
                 }
                 catch (Exception e) { failed++; Log.Info("part fsm " + Ids.KeyOf(fsm.transform) + "/" + n + ": " + e.Message); }
             }
             Ready = true;
             if (a + rm + b == 0) return;
             Log.Info("parts: " + a + " mount points, " + rm + " removable parts, " + b + " bolts hooked" + (failed > 0 ? ", " + failed + " skipped" : ""));
+        }
+
+        // not hooked: named in the log with its states, so the ones that matter (an engine mount) can be looked at
+        void Skipped(PlayMakerFSM fsm, ref int failed)
+        {
+            failed++;
+            int id = Ids.Of(fsm.transform, fsm.FsmName);
+            if (assemblers.ContainsKey(id) || removers.ContainsKey(Ids.Of(fsm.gameObject))) return; // a second FSM on something already hooked
+            Log.Info("part fsm not synced: " + Ids.KeyOf(fsm.transform) + " [" + fsm.FsmName + "] states: " + string.Join(", ", fsm.FsmStates.Select(st => st.Name).ToArray()));
         }
 
         bool HookAssemble(PlayMakerFSM fsm)
