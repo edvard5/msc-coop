@@ -144,13 +144,19 @@ namespace MSCCoop
                 foreach (var c in fx.GetComponentsInChildren<Collider>(true)) Destroy(c);
                 foreach (var t in fx.GetComponentsInChildren<Transform>(true).Where(t => t.name.Contains("Trigger")).ToList()) if (t != null && t.gameObject != fx) Destroy(t.gameObject);
                 fx.transform.parent = root;
-                fx.transform.localPosition = new Vector3(0f, 0.95f, 0.22f);
-                fx.transform.localRotation = Quaternion.Euler(-10f, 0f, 0f) * Quaternion.Inverse(localFluid.transform.parent.rotation) * localFluid.transform.rotation;
+                // at the hips, the stream (it flies along the emitter's -Y) going forward and down
+                fx.transform.localPosition = new Vector3(0f, 0.86f, 0.16f);
+                fx.transform.localRotation = Quaternion.FromToRotation(Vector3.down, new Vector3(0f, -0.35f, 1f).normalized);
                 remoteFluid[m.Id.m_SteamID] = fx;
             }
             fx.SetActive(on);
             foreach (var ps in fx.GetComponentsInChildren<ParticleSystem>(true)) { if (on) { ps.emissionRate = Mathf.Max(ps.emissionRate, 300f); ps.Play(); } else ps.Stop(); }
-            foreach (var pe in fx.GetComponentsInChildren<ParticleEmitter>(true)) { pe.emit = on; if (on) pe.minEmission = Mathf.Max(pe.minEmission, 150f); }
+            foreach (var pe in fx.GetComponentsInChildren<ParticleEmitter>(true))
+            {
+                // the game drives the stream's strength from its own logic; the copy gets a steady full stream
+                if (on) { pe.minEmission = 300f; pe.maxEmission = 400f; }
+                pe.emit = on;
+            }
         }
     }
 }

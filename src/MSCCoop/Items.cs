@@ -24,7 +24,7 @@ namespace MSCCoop
             public ulong owner;
             public bool moving;               // owner side: currently being streamed
             public bool following;            // receiver side: kinematic, playing the stream
-            public bool wasKinematic;
+            public bool wasKinematic; public RigidbodyInterpolation wasInterp;
             public float lastRecv;
             public Interp interp = new Interp();
             public Vector3 lastVel, lastAng;
@@ -141,6 +141,7 @@ namespace MSCCoop
         void FixedUpdate()
         {
             if (core == null || !core.InGame) return;
+            Playback();
             try
             {
                 float now = Time.realtimeSinceStartup;
@@ -408,6 +409,7 @@ namespace MSCCoop
                 if (!it.following)
                 {
                     it.following = true; it.wasKinematic = it.rb.isKinematic; it.rb.isKinematic = true;
+                    it.wasInterp = it.rb.interpolation; it.rb.interpolation = RigidbodyInterpolation.Interpolate;
                     it.interp.Reset();
                 }
                 it.interp.Add(t, now, pos, rot, vel);
@@ -429,6 +431,7 @@ namespace MSCCoop
         {
             it.following = false;
             if (it.rb == null) return;
+            it.rb.interpolation = it.wasInterp;
             // back to normal physics: frozen only if the game itself keeps it frozen (bolted on), never because it happened
             // to be in a hand when the playback started
             it.rb.isKinematic = Installed(it) ? it.wasKinematic : it.naturalKinematic;
@@ -439,15 +442,16 @@ namespace MSCCoop
             }
         }
 
-        void Update()
+        // Played back as physics moves in the physics step (not by setting the position), so the item pushes the items it
+        // runs into instead of passing through them; interpolation keeps it smooth between steps.
+        void Playback()
         {
-            if (core == null || !core.InGame) return;
             float now = Time.realtimeSinceStartup;
             foreach (var it in byId.Values)
             {
-                if (!it.following || it.tr == null) continue;
+                if (!it.following || it.tr == null || it.rb == null) continue;
                 Vector3 p; Quaternion q;
-                if (it.interp.Sample(now, out p, out q)) { it.tr.position = p; it.tr.rotation = q; }
+                if (it.interp.Sample(now, out p, out q)) { it.rb.MovePosition(p); it.rb.MoveRotation(q); }
             }
         }
 

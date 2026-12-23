@@ -23,6 +23,7 @@ namespace MSCCoop
         readonly Dictionary<int, PlayMakerFSM> fsms = new Dictionary<int, PlayMakerFSM>();
         readonly HashSet<PlayMakerFSM> seen = new HashSet<PlayMakerFSM>();
         public float LastReplay = -100f;
+        readonly HashSet<PlayMakerFSM> nearOnly = new HashSet<PlayMakerFSM>(); // replayed only for players close by (sauna steam)
         float lastInput = -100f;
         public readonly Dictionary<PlayMakerFSM, float> ReplayedAt = new Dictionary<PlayMakerFSM, float>(); // for Spawns: objects made by a replay are copies
         readonly HashSet<PlayMakerFSM> replaying = new HashSet<PlayMakerFSM>();
@@ -146,6 +147,12 @@ namespace MSCCoop
             // already there (it got here by itself from their previous step): running it again would e.g. start the engine twice
             float last; bool recent = ReplayedAt.TryGetValue(fsm, out last) && Time.realtimeSinceStartup - last < 1f;
             if (recent && fsm.ActiveStateName == state) return;
+            if (nearOnly.Contains(fsm))
+            {
+                if (core.PlayerRoot == null || (core.PlayerRoot.position - fsm.transform.position).magnitude > 6f) return;
+            }
+            // checked again now: some of what a state acts on is only filled in while the game runs (not when it was hooked)
+            else if (TouchesPlayer(fsm, state)) { Log.Info("not replaying " + fsm.gameObject.name + " -> " + state + ": it would act on this player"); return; }
             replaying.Add(fsm);
             ReplayedAt[fsm] = LastReplay = Time.realtimeSinceStartup;
             if (!fsm.enabled) fsm.enabled = true;
@@ -173,6 +180,14 @@ namespace MSCCoop
             fsm.Fsm.InitData();
             var targets = new HashSet<string>(); var allPress = new HashSet<string>();
             if (IsKeyLike(fsm)) foreach (var st in fsm.FsmStates) targets.Add(st.Name);
+            // the sauna stove: the player's thrown water hits its trigger, which gets an event (no press of its own) and
+            // makes the steam (hiss, the blur of whoever is in the sauna). The others replay it if they're in there too.
+            var forced = new HashSet<string>();
+            if (fsm.FsmName == "Steam" || fsm.name == "StoveTrigger")
+            {
+                foreach (var gt in fsm.Fsm.GlobalTransitions) if (!string.IsNullOrEmpty(gt.ToState)) forced.Add(gt.ToState);
+                if (forced.Count > 0) nearOnly.Add(fsm);
+            }
             foreach (var st in fsm.FsmStates)
             {
                 var inputEvents = new HashSet<string>();
@@ -187,6 +202,7 @@ namespace MSCCoop
             ExpandDoorStates(fsm, targets);
             ExpandHeld(fsm, targets, allPress);
             targets.RemoveWhere(t => IsHoverState(t) || TouchesPlayer(fsm, t));
+            targets.UnionWith(forced);
             if (targets.Count == 0) return false;
             int id = Ids.Of(fsm.transform, "fsm:" + fsm.FsmName);
             if (fsms.ContainsKey(id)) { if (fsms[id] != fsm) Log.Info("interact: same id twice " + Ids.KeyOf(fsm.transform) + "/" + fsm.FsmName); return false; }
@@ -330,6 +346,14 @@ namespace MSCCoop
                 GameObject go = null;
                 if (v is FsmGameObject) go = ((FsmGameObject)v).Value;
                 else if (v is FsmOwnerDefault) { var od = (FsmOwnerDefault)v; if (od.OwnerOption == OwnerDefaultOption.SpecifyGameObject && od.GameObject != null) go = od.GameObject.Value; }
+                else if (v is GameObject) go = (GameObject)v;
+                else if (v is FsmEventTarget)
+                {
+                    // an event sent to something on the player (the helmet tells the player's head to show one)
+                    var et = (FsmEventTarget)v;
+                    if (et.target == FsmEventTarget.EventTarget.GameObject && et.gameObject != null && et.gameObject.OwnerOption == OwnerDefaultOption.SpecifyGameObject && et.gameObject.GameObject != null) go = et.gameObject.GameObject.Value;
+                    else if (et.target == FsmEventTarget.EventTarget.GameObjectFSM && et.gameObject != null && et.gameObject.GameObject != null) go = et.gameObject.GameObject.Value;
+                }
                 if (go != null && playerRoot != null && go.transform.root == playerRoot.transform) return true;
                 var nv = v as NamedVariable;
                 if (nv != null && !string.IsNullOrEmpty(nv.Name) && nv.Name.StartsWith("Player") && nv.Name != "PlayerMoney" && IsGlobal(nv)) return true;

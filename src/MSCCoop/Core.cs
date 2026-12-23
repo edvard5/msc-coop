@@ -86,6 +86,7 @@ namespace MSCCoop
             doors = gameObject.AddComponent<Doors>();
             playerEvents = gameObject.AddComponent<PlayerEvents>();
             spawner = gameObject.AddComponent<Spawner>();
+            net.On(Msg.HostEnded, (mm, r) => { if (mm.IsHost) HostGone(mm.Name); });
             gameObject.AddComponent<Dev>();
         }
 
@@ -114,6 +115,7 @@ namespace MSCCoop
             if (InGame) FindPlayer();
             if (scene == "MainMenu")
             {
+                if (net.InLobby && net.IsHost && net.Members.Count > 1) EndSession(); // the host left the world: the session ends
                 if (!save.Waiting) save.RestoreOwn(); // back from someone's world (or after a crash)
                 net.OnMainMenu();
                 if (autoHost && net.SteamReady && !net.InLobby) { autoHost = false; net.Host(); }
@@ -173,7 +175,26 @@ namespace MSCCoop
 
         System.Collections.IEnumerator DumpLater() { yield return new WaitForSeconds(15f); Dump.Run(); }
 
-        void OnApplicationQuit() { save.RestoreOwn(); }
+        void OnApplicationQuit() { if (net.InLobby && net.IsHost) EndSession(); save.RestoreOwn(); }
+
+        // the host is leaving: tell everyone, then close the lobby
+        void EndSession()
+        {
+            var w = net.Writer(Msg.HostEnded); net.SendAll(w, true);
+            Log.Info("host left the world: session ended");
+            StartCoroutine(LeaveSoon());
+        }
+        System.Collections.IEnumerator LeaveSoon() { yield return new WaitForSeconds(0.5f); net.Leave(); }
+
+        // the host ended the session or vanished: back to the main menu, where this player's own save comes back
+        public void HostGone(string hostName)
+        {
+            if (net.InLobby) net.Leave();
+            Chat("* " + hostName + " (the host) left. Disconnected.");
+            Toast(hostName + " (the host) left the game. Disconnected.");
+            Log.Info("host gone: back to the main menu");
+            if (InGame) Application.LoadLevel("MainMenu");
+        }
 
         static void GUIUtilityCopy(string s)
         {

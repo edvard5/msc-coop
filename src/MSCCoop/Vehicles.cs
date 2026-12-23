@@ -110,6 +110,7 @@ namespace MSCCoop
         void FixedUpdate()
         {
             if (core == null || !core.InGame) return;
+            Playback();
             try
             {
                 if (vehs.Count < Names.Length && Time.realtimeSinceStartup > nextFind) { nextFind = Time.realtimeSinceStartup + 5f; FindMissing(); }
@@ -242,7 +243,7 @@ namespace MSCCoop
             if (!v.held)
             {
                 v.held = true; v.wasKinematic = v.rb.isKinematic; v.wasInterp = v.rb.interpolation;
-                v.rb.isKinematic = true; v.rb.interpolation = RigidbodyInterpolation.None;
+                v.rb.isKinematic = true; v.rb.interpolation = RigidbodyInterpolation.Interpolate; // moved by physics moves (pushes things)
                 // the game's drivetrain would keep resetting rpm on a car that is not simulated here;
                 // pause it and feed it the driver's rpm/throttle so the engine sound plays
                 if (v.dt != null) { v.dtWasEnabled = v.dt.enabled; v.dt.enabled = false; }
@@ -264,7 +265,7 @@ namespace MSCCoop
             v.buf.Clear(); v.driver = 0;
         }
 
-        void Update()
+        void Playback()
         {
             float now = Time.realtimeSinceStartup;
             foreach (var v in vehs)
@@ -290,7 +291,7 @@ namespace MSCCoop
                     rot = Quaternion.Slerp(a.rot, b.rot, k);
                     while (buf.Count > 2 && buf[1].t < rt) buf.RemoveAt(0);
                 }
-                v.tr.position = pos; v.tr.rotation = rot;
+                if (v.rb != null) { v.rb.MovePosition(pos); v.rb.MoveRotation(rot); } else { v.tr.position = pos; v.tr.rotation = rot; }
                 if (v.dt != null) { v.dt.rpm = Mathf.Lerp(v.dt.rpm, lastS.rpm, 0.3f); v.dt.gear = lastS.gear; v.dt.throttle = lastS.throttle; }
             }
         }
