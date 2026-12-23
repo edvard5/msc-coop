@@ -19,9 +19,9 @@ namespace MSCCoop
         int tab; // 0 Play, 1 Character, 2 Chat, 3 Voice, 4 Settings
         string joinCode = "", chatInput = "";
         Vector2 chatScroll, memberScroll;
-        static readonly string[] Tabs = { "Play", "Character", "Chat", "Voice", "Settings" };
+        static readonly string[] Tabs = { "Play", "Character", "Chat", "Voice", "Settings", "Spawner" };
         // tabs that make sense right now: Character in the game, Chat in a lobby
-        bool TabShown(int i) { return i == 1 ? InGame : i == 2 ? net.InLobby : true; }
+        bool TabShown(int i) { return i == 1 ? InGame : i == 2 ? net.InLobby : i == 5 ? InGame && net.InLobby && spawner.Allowed : true; }
 
         public static bool ShowNameTags = true, ShowChatOverlay = true, ShowToasts = true;
 
@@ -309,6 +309,7 @@ namespace MSCCoop
                 case 1: TabCharacter(); break;
                 case 2: TabChat(content.height); break;
                 case 3: TabVoice(); break;
+                case 5: TabSpawner(content.height); break;
                 default: TabSettings(); break;
             }
             GUILayout.EndArea();
@@ -457,11 +458,46 @@ namespace MSCCoop
             bool to = Switch("Notifications", "Joins, leaves, saves top right.", ShowToasts);
             if (tags != ShowNameTags || ov != ShowChatOverlay || to != ShowToasts) { ShowNameTags = tags; ShowChatOverlay = ov; ShowToasts = to; SaveUiSettings(); }
             GUILayout.EndVertical();
+            if (net.InLobby && net.IsHost)
+            {
+                GUILayout.Space(12);
+                GUILayout.BeginVertical(sCard);
+                bool sp = Switch("Item spawner", "Everyone in this session gets a Spawner tab to make any item (for testing).", spawner.Allowed);
+                if (sp != spawner.Allowed) spawner.SetAllowed(sp);
+                GUILayout.EndVertical();
+            }
             GUILayout.Space(12);
             GUILayout.BeginVertical(sCard);
             GUILayout.Label("Keys", sH2);
             GUILayout.Label("F9  this window      F8  quick chat      " + VoiceSettings.Key + "  talk (see Voice)", sMuted);
             GUILayout.EndVertical();
+        }
+
+        string spawnSearch = ""; Vector2 spawnScroll;
+
+        void TabSpawner(float height)
+        {
+            GUILayout.Label("Spawner", sH2);
+            GUILayout.Label("Click an item: it appears in front of you, for everyone.", sMuted);
+            GUILayout.Space(6);
+            spawnSearch = GUILayout.TextField(spawnSearch, 40, sField, GUILayout.Height(40));
+            GUILayout.Space(6);
+            var all = spawner.Catalog();
+            var q = spawnSearch.Trim().ToLower();
+            var list = q == "" ? all : all.Where(kv => kv.Key.ToLower().Contains(q)).ToList();
+            spawnScroll = GUILayout.BeginScrollView(spawnScroll, GUILayout.Height(height - 150f));
+            for (int i = 0; i < list.Count; i += 3)
+            {
+                GUILayout.BeginHorizontal();
+                for (int k = i; k < i + 3; k++)
+                {
+                    if (k < list.Count) { if (GUILayout.Button(list[k].Key, sBtn, GUILayout.Height(34), GUILayout.Width(176))) spawner.Spawn(list[k].Value); }
+                    else GUILayout.Space(180);
+                }
+                GUILayout.EndHorizontal();
+            }
+            GUILayout.EndScrollView();
+            GUILayout.Label(list.Count + " of " + all.Count + " items", sSmall);
         }
 
         bool rebinding; Vector2 voiceScroll;

@@ -56,6 +56,7 @@ namespace MSCCoop
         public Spawns spawns;
         public Doors doors;
         public PlayerEvents playerEvents;
+        public Spawner spawner;
         public bool InGame { get; private set; }
 
         // game handles (valid in the GAME scene)
@@ -84,6 +85,7 @@ namespace MSCCoop
             spawns = gameObject.AddComponent<Spawns>();
             doors = gameObject.AddComponent<Doors>();
             playerEvents = gameObject.AddComponent<PlayerEvents>();
+            spawner = gameObject.AddComponent<Spawner>();
             gameObject.AddComponent<Dev>();
         }
 
@@ -127,6 +129,7 @@ namespace MSCCoop
             spawns.OnScene(InGame);
             doors.OnScene(InGame);
             playerEvents.OnScene(InGame);
+            spawner.OnScene(InGame);
             players.OnScene(InGame);
         }
 

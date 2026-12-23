@@ -23,6 +23,7 @@ namespace MSCCoop
         readonly Dictionary<int, PlayMakerFSM> fsms = new Dictionary<int, PlayMakerFSM>();
         readonly HashSet<PlayMakerFSM> seen = new HashSet<PlayMakerFSM>();
         public float LastReplay = -100f;
+        float lastInput = -100f;
         public readonly Dictionary<PlayMakerFSM, float> ReplayedAt = new Dictionary<PlayMakerFSM, float>(); // for Spawns: objects made by a replay are copies
         readonly HashSet<PlayMakerFSM> replaying = new HashSet<PlayMakerFSM>();
         float nextScan = -1f;
@@ -54,6 +55,7 @@ namespace MSCCoop
 
         void Update()
         {
+            if (Input.anyKey) lastInput = Time.realtimeSinceStartup; // keys and mouse buttons, held or pressed
             if (nextScan < 0f || Time.realtimeSinceStartup < nextScan) return;
             nextScan = Time.realtimeSinceStartup + 20f; // objects spawned later (shop items etc.)
             try { Scan(); } catch (Exception e) { Log.Error("Interact.Scan", e); }
@@ -118,6 +120,8 @@ namespace MSCCoop
         void HostEntered(int id, PlayMakerFSM fsm, string state)
         {
             if (replaying.Remove(fsm) || !core.net.InLobby) return;
+            // only what a player does: timers and the game's own logic (milk spoiling, loading) run in every game anyway
+            if (Time.realtimeSinceStartup - lastInput > 1.5f) return;
             // what a replay runs into by itself (the key's State 1 -> State 2 -> Start) is theirs, not ours: don't echo it
             float at; if (ReplayedAt.TryGetValue(fsm, out at) && Time.realtimeSinceStartup - at < 0.4f) return;
             HashSet<string> press;
@@ -203,7 +207,9 @@ namespace MSCCoop
         // to what they pick and hook that. Nothing that pays or charges money is replayed.
         static void ExpandDoorStates(PlayMakerFSM fsm, HashSet<string> targets)
         {
-            var queue = new Queue<string>(targets.Where(IsHoverState));
+            var decisions = targets.Where(t => IsDecision(fsm, t)).ToList();
+            var queue = new Queue<string>(targets.Where(IsHoverState).Concat(decisions));
+            foreach (var d in decisions) targets.Remove(d); // replay what it decided (ON / OFF), never the toggle itself
             var seen = new HashSet<string>();
             while (queue.Count > 0 && seen.Count < 12)
             {
@@ -212,12 +218,24 @@ namespace MSCCoop
                 foreach (var tr in st.Transitions)
                 {
                     if (tr.FsmEvent == null || tr.FsmEvent.Name == "FINISHED" || string.IsNullOrEmpty(tr.ToState)) continue;
-                    if (IsHoverState(tr.ToState)) { queue.Enqueue(tr.ToState); continue; }
+                    if (IsHoverState(tr.ToState) || IsDecision(fsm, tr.ToState)) { queue.Enqueue(tr.ToState); continue; }
                     var l = tr.ToState.ToLower();
                     if (l.Contains("buy") || l.Contains("pay") || l.Contains("money") || l.Contains("purchase") || UsesMoney(fsm, tr.ToState)) continue;
                     targets.Add(tr.ToState);
                 }
             }
+        }
+
+        // a state that only looks at something and picks where to go (a switch's "is it on?"): replaying it on a game where
+        // the answer differs would do the opposite, so its outcomes are what gets replayed
+        static readonly HashSet<string> TestActions = new HashSet<string> { "BoolTest", "BoolNoneTrue", "BoolAllTrue", "BoolAnyTrue", "BoolChanged", "IntCompare", "FloatCompare",
+            "StringCompare", "GetFsmBool", "GetFsmFloat", "GetFsmInt", "GetFsmString", "IntSwitch", "StringSwitch", "FsmStateSwitch", "Hook" };
+        static bool IsDecision(PlayMakerFSM fsm, string state)
+        {
+            var st = fsm.FsmStates.FirstOrDefault(x => x.Name == state);
+            if (st == null || st.Actions.Length == 0) return false;
+            if (!st.Actions.All(a => a == null || TestActions.Contains(a.GetType().Name))) return false;
+            return st.Transitions.Count(t => t.FsmEvent != null && t.FsmEvent.Name != "FINISHED" && !string.IsNullOrEmpty(t.ToState)) >= 2;
         }
 
         // does this state, or what it runs into by itself, touch the player's money?
