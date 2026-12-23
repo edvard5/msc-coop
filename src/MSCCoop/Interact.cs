@@ -22,6 +22,8 @@ namespace MSCCoop
         Core core;
         readonly Dictionary<int, PlayMakerFSM> fsms = new Dictionary<int, PlayMakerFSM>();
         readonly HashSet<PlayMakerFSM> seen = new HashSet<PlayMakerFSM>();
+        public float LastReplay = -100f;
+        public readonly Dictionary<PlayMakerFSM, float> ReplayedAt = new Dictionary<PlayMakerFSM, float>(); // for Spawns: objects made by a replay are copies
         readonly HashSet<PlayMakerFSM> replaying = new HashSet<PlayMakerFSM>();
         float nextScan = -1f;
         // NPCs, jobs, fires and the radio run on their own on every machine; the host's version wins: every state they
@@ -136,6 +138,7 @@ namespace MSCCoop
             if (!m.IsHost && !(pressStates.TryGetValue(fsm, out press) && press.Contains(state))) return;
             if (fsm.ActiveStateName == state) return;
             replaying.Add(fsm);
+            ReplayedAt[fsm] = LastReplay = Time.realtimeSinceStartup;
             if (!fsm.enabled) fsm.enabled = true;
             FsmUtil.Fire(fsm, "MSCCOOP_H_" + state);
         }

@@ -31,6 +31,7 @@ namespace MSCCoop
             public GameObject go; public bool gone;
             public bool naturalKinematic; // as the game had it when we first saw it
             public Vector3 lastSentPos;
+            public int joints = -1; // joints on the object: one breaking (a log split with the ax) goes to everyone
             // the item's own state (bottles left in a crate, how much is eaten, fuel in a can...) and whether it is shown
             public PlayMakerFSM[] fsms; public Dictionary<string, float> vars; public bool lastActive = true;
         }
@@ -56,6 +57,7 @@ namespace MSCCoop
             core.net.On(Msg.ItemVar, OnItemVar);
             core.net.On(Msg.ItemReconcile, OnReconcile);
             core.net.On(Msg.ItemActive, OnItemActive);
+            core.net.On(Msg.ItemJoint, OnItemJoint);
             core.net.On(Msg.ItemGone, (m, r) =>
             {
                 Item it; if (!byId.TryGetValue(r.ReadInt32(), out it) || it.gone) return;
@@ -101,16 +103,23 @@ namespace MSCCoop
         }
 
         // a newly spawned object, right away (its game ID is set by now, so the id matches the other games)
-        public void Register(GameObject go)
+        public int Register(GameObject go, int forcedId = 0, ulong ownerId = 0)
         {
-            if (go == null) return;
+            if (go == null) return 0;
             var rb = go.GetComponent<Rigidbody>();
-            if (rb == null || byRb.ContainsKey(rb)) return;
-            int id = Ids.Of(go);
+            if (rb == null) return 0;
+            Item had;
+            if (byRb.TryGetValue(rb, out had))
+            {
+                if (forcedId == 0 || had.id == forcedId) return had.id;
+                byId.Remove(had.id); byRb.Remove(rb); // a copy made here: take the id the maker's game gave it
+            }
+            int id = forcedId != 0 ? forcedId : Ids.Of(go);
             Item old;
-            if (byId.TryGetValue(id, out old) && old.rb != null && old.rb != rb) return;
-            var it = new Item { id = id, rb = rb, tr = rb.transform, go = go, owner = core.net.Me.m_SteamID };
+            if (byId.TryGetValue(id, out old) && old.rb != null && old.rb != rb) { if (forcedId == 0) return id; byRb.Remove(old.rb); }
+            var it = new Item { id = id, rb = rb, tr = rb.transform, go = go, owner = forcedId != 0 && ownerId != 0 ? ownerId : core.net.Me.m_SteamID, naturalKinematic = rb.isKinematic };
             byId[id] = it; byRb[rb] = it;
+            return id;
         }
 
         bool IsItem(Rigidbody rb)
@@ -279,6 +288,10 @@ namespace MSCCoop
                     it.lastActive = it.go.activeSelf;
                     if (near || !it.lastActive) { var w = core.net.Writer(Msg.ItemActive); w.Write(it.id); w.Write(it.lastActive); core.net.SendAll(w, true); }
                 }
+                int joints = it.go.GetComponents<Joint>().Length;
+                if (it.joints >= 0 && joints < it.joints && near && it.go.tag != "PART")
+                { var w = core.net.Writer(Msg.ItemJoint); w.Write(it.id); core.net.SendAll(w, true); }
+                it.joints = joints;
                 if (it.fsms.Length == 0) continue;
                 var now = Snapshot(it.fsms);
                 foreach (var kv in now)
@@ -310,6 +323,15 @@ namespace MSCCoop
             else { var v = vars.FindFsmFloat(p[2]); if (v != null) v.Value = val; }
             it.vars[key] = val;
             if (Dev.Enabled) Log.Info(m.Name + ": " + it.go.name + " " + p[2] + " = " + val);
+        }
+
+        void OnItemJoint(Member m, BinaryReader r)
+        {
+            int id = r.ReadInt32();
+            Item it; if (!byId.TryGetValue(id, out it) || it.go == null) return;
+            foreach (var j in it.go.GetComponents<Joint>()) Destroy(j);
+            it.joints = 0;
+            Log.Info(m.Name + " broke " + it.go.name + " loose");
         }
 
         void OnItemActive(Member m, BinaryReader r)
