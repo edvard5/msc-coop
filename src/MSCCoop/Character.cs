@@ -97,6 +97,8 @@ namespace MSCCoop
                     if (smr == null || smr.gameObject.hideFlags != HideFlags.None || !smr.name.StartsWith("bodymesh") || smr.sharedMesh == null) continue;
                     var c = smr.transform.parent;
                     if (c == null || c.Find("skeleton") == null || c.name.Contains("RagDoll") || c.transform.root.name == "PLAYER") continue;
+                    // not a character: the cabin's brick ghost ("Turn") and anything else drawn with the ghost material
+                    if (BodyName(c) == "Turn" || smr.sharedMaterials.Any(m => m != null && m.name.Contains("ghost"))) continue;
                     if (!meshes.Add(smr.sharedMesh)) continue;
                     if (!names.Add(BodyName(c))) continue;
                     bodies.Add(c);

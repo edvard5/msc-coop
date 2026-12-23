@@ -69,8 +69,9 @@ namespace MSCCoop
                 var l2 = fill.AddComponent<Light>(); l2.type = LightType.Point; l2.range = 8f; l2.intensity = 0.6f;
             }
             previewCam.enabled = true;
-            previewCam.transform.position = PreviewSpot + new Vector3(0f, 1.0f, 3.1f);
-            previewCam.transform.LookAt(PreviewSpot + new Vector3(0f, 0.92f, 0f));
+            // far enough back that head to shoes fit with a margin
+            previewCam.transform.position = PreviewSpot + new Vector3(0f, 1.0f, 4.6f);
+            previewCam.transform.LookAt(PreviewSpot + new Vector3(0f, 0.9f, 0f));
             var s = new RemotePlayer.Snap { t = Time.realtimeSinceStartup, pos = PreviewSpot, yaw = PreviewYaw, pitch = 0f, veh = -1 };
             s.gesture = TestGesture != 0 ? TestGesture : (byte)LocalGesture(); // shows your own gestures too
             preview.Add(s, Time.realtimeSinceStartup);

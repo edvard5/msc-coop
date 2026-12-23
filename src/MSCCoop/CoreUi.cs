@@ -83,8 +83,16 @@ namespace MSCCoop
 
         void LateUpdate()
         {
-            // the game locks and hides the cursor again every frame: keep it free while a window is open
-            if (showUi || quickChat) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }
+            if (!showUi && !quickChat) return;
+            // the game locks and hides the cursor again every frame, and its own flows (saving, menus) switch the
+            // controls back on: keep it all off while a window is open
+            Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
+            if (!InGame) return;
+            if (inMenu != null && !inMenu.Value) inMenu.Value = true;
+            if (canControl != null && motor != null && (bool)canControl.GetValue(motor)) canControl.SetValue(motor, false);
+            if (Time.frameCount % 15 == 0)
+                foreach (var b in FindObjectsOfType<Behaviour>())
+                    if (b.enabled && b.GetType().Name == "MouseLook") { b.enabled = false; if (!disabledLook.Contains(b)) disabledLook.Add(b); }
         }
 
         // free the mouse (and stop the game's mouse look) while a window is open
@@ -111,7 +119,7 @@ namespace MSCCoop
         static readonly Color Bg = new Color(0.075f, 0.078f, 0.09f, 0.96f), Card = new Color(0.13f, 0.135f, 0.155f, 1f), CardHi = new Color(0.17f, 0.175f, 0.2f, 1f),
             Accent = new Color(1f, 0.71f, 0.22f, 1f), AccentHi = new Color(1f, 0.79f, 0.38f, 1f), Text = new Color(0.93f, 0.93f, 0.95f, 1f), Muted = new Color(0.6f, 0.62f, 0.67f, 1f),
             Danger = new Color(0.9f, 0.32f, 0.3f, 1f), Good = new Color(0.36f, 0.82f, 0.47f, 1f), Field = new Color(0.07f, 0.07f, 0.085f, 1f);
-        GUIStyle sName, sPanel, sCard, sTitle, sH2, sBody, sMuted, sSmall, sBtn, sBtnAccent, sBtnDanger, sTab, sTabOn, sField, sCode, sPill, sChatLine, sToast;
+        GUIStyle sClose, sName, sPanel, sCard, sTitle, sH2, sBody, sMuted, sSmall, sBtn, sBtnAccent, sBtnDanger, sTab, sTabOn, sField, sCode, sPill, sChatLine, sToast;
         float uiScale = 1f;
 
         static Texture2D Round(Color c, int r)
@@ -164,6 +172,7 @@ namespace MSCCoop
             sMuted = Label(14, Muted);
             sSmall = Label(12, Muted);
             sBtn = Button(CardHi, new Color(0.24f, 0.245f, 0.28f, 1f), Text, 15);
+            sClose = Button(new Color(0, 0, 0, 0), new Color(0.75f, 0.25f, 0.24f, 1f), Text, 22); sClose.padding = new RectOffset(0, 0, 0, 3); sClose.fontStyle = FontStyle.Normal;
             sBtnAccent = Button(Accent, AccentHi, new Color(0.12f, 0.08f, 0.02f, 1f), 16);
             sBtnDanger = Button(new Color(0.35f, 0.14f, 0.14f, 1f), Danger, Text, 15);
             sTab = new GUIStyle(sBtn) { alignment = TextAnchor.MiddleLeft, fontSize = 16, padding = new RectOffset(18, 10, 10, 10), normal = { background = null, textColor = Muted }, hover = { background = Round(Card, 8), textColor = Text } };
@@ -289,10 +298,10 @@ namespace MSCCoop
             string status = !net.SteamReady ? "Waiting for Steam" : net.InLobby ? (net.IsHost ? "Hosting" : "Connected") : "Not connected";
             Dot(new Rect(side.x + 24, side.yMax - 38, 10, 10), net.InLobby ? Good : net.SteamReady ? Muted : Danger);
             GUI.Label(new Rect(side.x + 42, side.yMax - 46, 160, 26), status, sMuted);
-            if (GUI.Button(new Rect(win.xMax - 44, win.y + 12, 32, 32), "x", sBtn)) { SetUi(false); return; }
+            if (GUI.Button(new Rect(win.xMax - 46, win.y + 14, 32, 32), "×", sClose)) { SetUi(false); return; }
 
             players.Preview = tab == 1 && InGame; // the copy of you only while choosing clothes
-            var content = new Rect(side.xMax + 24, win.y + 24, w - 210f - 48f, h - 48f);
+            var content = new Rect(side.xMax + 24, win.y + 24, w - 210f - 24f - 64f, h - 48f); // right edge stays clear of the ×
             GUILayout.BeginArea(content);
             switch (tab)
             {
@@ -387,7 +396,6 @@ namespace MSCCoop
             GUI.Box(pr, "", sCard);
             if (players.PreviewTexture != null) GUI.DrawTexture(new Rect(pr.x + 4, pr.y + 4, pr.width - 8, pr.height - 8), players.PreviewTexture, ScaleMode.ScaleAndCrop);
             var ev = Event.current;
-            if (ev.type == EventType.MouseDrag && pr.Contains(ev.mousePosition)) { players.PreviewYaw -= ev.delta.x * 1.2f; ev.Use(); }
             GUILayout.Space(14);
             GUILayout.BeginVertical();
             GUILayout.BeginVertical(sCard);
@@ -398,7 +406,6 @@ namespace MSCCoop
             if (GUILayout.Button("Randomize", sBtnAccent, GUILayout.Height(42))) Character.Randomize();
             if (GUILayout.Button("Default", sBtn, GUILayout.Height(42))) { a.Body = a.Shirt = a.Pants = a.Face = ""; Character.Save(); }
             GUILayout.EndHorizontal();
-            GUILayout.Label("Drag the picture to turn around.", sSmall);
             GUILayout.EndVertical();
             GUILayout.EndHorizontal();
             GUILayout.Space(8);
