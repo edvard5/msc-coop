@@ -26,6 +26,10 @@ namespace MSCCoop
         readonly Dictionary<PlayMakerFSM, HashSet<string>> targetsOf = new Dictionary<PlayMakerFSM, HashSet<string>>(); // what this game replays
         readonly HashSet<PlayMakerFSM> nearOnly = new HashSet<PlayMakerFSM>(); // replayed only for players close by (sauna steam)
         float lastInput = -100f;
+        readonly HashSet<PlayMakerFSM> keyLikeFsms = new HashSet<PlayMakerFSM>();
+        readonly HashSet<string> timerStates = new HashSet<string>();
+        readonly Dictionary<string, float> lastSent = new Dictionary<string, float>();
+        readonly Dictionary<string, int> repeats = new Dictionary<string, int>();
         public readonly Dictionary<PlayMakerFSM, float> ReplayedAt = new Dictionary<PlayMakerFSM, float>(); // for Spawns: objects made by a replay are copies
         readonly HashSet<PlayMakerFSM> replaying = new HashSet<PlayMakerFSM>();
         float nextScan = -1f;
@@ -50,14 +54,14 @@ namespace MSCCoop
 
         public void OnScene(bool inGame)
         {
-            fsms.Clear(); targetsOf.Clear(); nearOnly.Clear(); seen.Clear(); replaying.Clear(); hookedStates = 0;
+            fsms.Clear(); targetsOf.Clear(); nearOnly.Clear(); keyLikeFsms.Clear(); timerStates.Clear(); lastSent.Clear(); repeats.Clear(); seen.Clear(); replaying.Clear(); hookedStates = 0;
             hostFsms.Clear(); sendCount.Clear(); mutedUntil.Clear(); hostStates = 0;
             nextScan = inGame ? Time.realtimeSinceStartup + 8f : -1f;
         }
 
         void Update()
         {
-            if (Input.anyKey) lastInput = Time.realtimeSinceStartup; // keys and mouse buttons, held or pressed
+            if (Input.anyKeyDown) lastInput = Time.realtimeSinceStartup; // a fresh press (holding W to walk doesn't count)
             if (nextScan < 0f || Time.realtimeSinceStartup < nextScan) return;
             nextScan = Time.realtimeSinceStartup + 20f; // objects spawned later (shop items etc.)
             try { Scan(); } catch (Exception e) { Log.Error("Interact.Scan", e); }
@@ -122,8 +126,20 @@ namespace MSCCoop
         void HostEntered(int id, PlayMakerFSM fsm, string state)
         {
             if (replaying.Remove(fsm) || !core.net.InLobby) return;
-            // only what a player does: timers and the game's own logic (milk spoiling, loading) run in every game anyway
-            if (Time.realtimeSinceStartup - lastInput > 1.5f) return;
+            // only what a player does: timers and the game's own logic (milk spoiling, loading) run in every game anyway.
+            // The ignition key is held while cranking: its steps count while any key is down.
+            bool keyLike = keyLikeFsms.Contains(fsm);
+            if (keyLike ? !Input.anyKey && Time.realtimeSinceStartup - lastInput > 1.5f : Time.realtimeSinceStartup - lastInput > 1.5f) return;
+            // a step that keeps coming back by itself (a timer) even right after presses: never sent again
+            var sk = id + ":" + state;
+            if (timerStates.Contains(sk)) return;
+            float prev;
+            if (!keyLike && lastSent.TryGetValue(sk, out prev) && Time.realtimeSinceStartup - prev < 3f && lastInput < prev)
+            {
+                int n; repeats.TryGetValue(sk, out n); repeats[sk] = ++n;
+                if (n >= 3) { timerStates.Add(sk); Log.Info("not sending " + fsm.gameObject.name + " -> " + state + " any more: it runs by itself"); return; }
+            }
+            lastSent[sk] = Time.realtimeSinceStartup;
             // what a replay runs into by itself (the key's State 1 -> State 2 -> Start) is theirs, not ours: don't echo it
             float at; if (ReplayedAt.TryGetValue(fsm, out at) && Time.realtimeSinceStartup - at < 0.4f) return;
             HashSet<string> press;
@@ -183,7 +199,7 @@ namespace MSCCoop
         {
             fsm.Fsm.InitData();
             var targets = new HashSet<string>(); var allPress = new HashSet<string>();
-            if (IsKeyLike(fsm)) foreach (var st in fsm.FsmStates) targets.Add(st.Name);
+            if (IsKeyLike(fsm)) { keyLikeFsms.Add(fsm); foreach (var st in fsm.FsmStates) targets.Add(st.Name); }
             // the sauna stove: the player's thrown water hits its trigger, which gets an event (no press of its own) and
             // makes the steam (hiss, the blur of whoever is in the sauna). The others replay it if they're in there too.
             var forced = new HashSet<string>();

@@ -111,6 +111,12 @@ namespace MSCCoop
             var g = FsmVariables.GlobalVariables;
             Set(g, "PlayerFatigue", 10f); Set(g, "PlayerHunger", 12f); Set(g, "PlayerThirst", 8f); Set(g, "PlayerDrunkAdjusted", 0f);
             Set(g, "PlayerStress", 0f); Set(g, "PlayerUrine", 0f);
+            // what killed you doesn't come along: stings (allergy swelling), burns, drink, the bee in your face
+            Set(g, "PlayerAllergy", 0f); Set(g, "PlayerBurns", 0f); Set(g, "PlayerDrunk", 0f);
+            var gb = g.FindFsmBool("PlayerStop"); if (gb != null) gb.Value = false;
+            gb = g.FindFsmBool("PlayerInMenu"); if (gb != null) gb.Value = false;
+            foreach (var t in Resources.FindObjectsOfTypeAll<Transform>())
+                if (t.root.name == "PLAYER" && (t.name == "DeathBee" || t.name == "FatigueEyes" || t.name == "SleepEyes") && t.gameObject.activeSelf) t.gameObject.SetActive(false);
 
             var spot = GraveyardSpot();
             var player = core.PlayerRoot;

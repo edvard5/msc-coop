@@ -16,6 +16,7 @@ namespace MSCCoop
         readonly List<KeyValuePair<string, float>> chatTimes = new List<KeyValuePair<string, float>>();
         readonly List<KeyValuePair<string, float>> toasts = new List<KeyValuePair<string, float>>();
         bool showUi, quickChat;
+        public bool UiOpen { get { return showUi || quickChat; } }
         int tab; // 0 Play, 1 Character, 2 Chat, 3 Voice, 4 Settings
         string joinCode = "", chatInput = "";
         Vector2 chatScroll, memberScroll;
@@ -199,10 +200,18 @@ namespace MSCCoop
             {
                 DrawToasts(W);
                 if (showUi) DrawWindow(W, H);
-                else { DrawChatOverlay(H); DrawPill(H); }
+                else { DrawChatOverlay(H); DrawPill(H); DrawSeatHint(W, H); }
             }
             catch (Exception e) { Log.Error("UI", e); }
             GUI.matrix = old;
+        }
+
+        void DrawSeatHint(float W, float H)
+        {
+            if (seats == null || seats.Hint == "") return;
+            var r = new Rect(W / 2f - 130f, H * 0.62f, 260f, 34f);
+            GUI.Box(r, "", sPill);
+            GUI.Label(r, seats.Hint, Label(15, Text, FontStyle.Bold, TextAnchor.MiddleCenter));
         }
 
         void DrawPill(float H)

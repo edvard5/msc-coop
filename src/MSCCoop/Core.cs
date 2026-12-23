@@ -57,6 +57,7 @@ namespace MSCCoop
         public Doors doors;
         public PlayerEvents playerEvents;
         public Spawner spawner;
+        public Seats seats;
         public bool InGame { get; private set; }
 
         // game handles (valid in the GAME scene)
@@ -86,6 +87,7 @@ namespace MSCCoop
             doors = gameObject.AddComponent<Doors>();
             playerEvents = gameObject.AddComponent<PlayerEvents>();
             spawner = gameObject.AddComponent<Spawner>();
+            seats = gameObject.AddComponent<Seats>();
             net.On(Msg.HostEnded, (mm, r) => { if (mm.IsHost) HostGone(mm.Name); });
             gameObject.AddComponent<Dev>();
         }
@@ -132,6 +134,7 @@ namespace MSCCoop
             doors.OnScene(InGame);
             playerEvents.OnScene(InGame);
             spawner.OnScene(InGame);
+            seats.OnScene(InGame);
             players.OnScene(InGame);
         }
 
