@@ -58,6 +58,8 @@ namespace MSCCoop
         public PlayerEvents playerEvents;
         public Spawner spawner;
         public Seats seats;
+        public Fuel fuel;
+        public bool Log_Died; // set once a co-op death was caught (dev probes)
         public bool InGame { get; private set; }
 
         // game handles (valid in the GAME scene)
@@ -88,6 +90,7 @@ namespace MSCCoop
             playerEvents = gameObject.AddComponent<PlayerEvents>();
             spawner = gameObject.AddComponent<Spawner>();
             seats = gameObject.AddComponent<Seats>();
+            fuel = gameObject.AddComponent<Fuel>();
             net.On(Msg.HostEnded, (mm, r) => { if (mm.IsHost) HostGone(mm.Name); });
             gameObject.AddComponent<Dev>();
         }
@@ -135,6 +138,7 @@ namespace MSCCoop
             playerEvents.OnScene(InGame);
             spawner.OnScene(InGame);
             seats.OnScene(InGame);
+            fuel.OnScene(InGame);
             players.OnScene(InGame);
         }
 

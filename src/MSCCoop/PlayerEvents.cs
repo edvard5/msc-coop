@@ -128,6 +128,7 @@ namespace MSCCoop
                 if (motor != null) { motor.enabled = false; motor.enabled = true; }
             }
             Log.Info("died (" + (cause == "" ? "?" : cause) + "): woke up at the graveyard " + spot);
+            core.Log_Died = true;
             core.Toast("You died. You woke up at the graveyard.");
             var w = core.net.Writer(Msg.PlayerDied); w.Write(cause); core.net.SendAll(w, true);
         }

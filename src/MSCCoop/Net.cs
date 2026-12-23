@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace MSCCoop
 {
-    public enum Msg : byte { Hello = 1, PlayerState = 2, Chat = 3, VehicleState = 4, VehicleRelease = 5, SaveRequest = 6, SaveChunk = 7, ItemState = 8, ItemRest = 9, ItemClaim = 10, ItemSnapRequest = 11, ItemSnap = 12, WorldState = 13, PartAssemble = 14, PartRemove = 15, VehicleSnap = 16, Appearance = 17, BoltStep = 18, Voice = 19, Interact = 20, VoiceData = 21, Money = 22, ItemGone = 23, HostState = 24, TimeSkip = 25, NpcState = 26, ItemVar = 27, ItemActive = 28, Spawn = 29, Ping = 30, Pong = 31, Kick = 32, ItemReconcile = 33, DoorState = 34, DoorSnap = 35, ItemJoint = 36, PlayerPee = 37, PlayerDied = 38, SpawnerAllowed = 39, DevSpawn = 40, HostEnded = 41, ChargerAttach = 42, PlayerHelmet = 43, VehicleSpawn = 44, VehicleSpawnAsk = 45, Seat = 46 }
+    public enum Msg : byte { Hello = 1, PlayerState = 2, Chat = 3, VehicleState = 4, VehicleRelease = 5, SaveRequest = 6, SaveChunk = 7, ItemState = 8, ItemRest = 9, ItemClaim = 10, ItemSnapRequest = 11, ItemSnap = 12, WorldState = 13, PartAssemble = 14, PartRemove = 15, VehicleSnap = 16, Appearance = 17, BoltStep = 18, Voice = 19, Interact = 20, VoiceData = 21, Money = 22, ItemGone = 23, HostState = 24, TimeSkip = 25, NpcState = 26, ItemVar = 27, ItemActive = 28, Spawn = 29, Ping = 30, Pong = 31, Kick = 32, ItemReconcile = 33, DoorState = 34, DoorSnap = 35, ItemJoint = 36, PlayerPee = 37, PlayerDied = 38, SpawnerAllowed = 39, DevSpawn = 40, HostEnded = 41, ChargerAttach = 42, PlayerHelmet = 43, VehicleSpawn = 44, VehicleSpawnAsk = 45, Seat = 46, FluidLevel = 47, PumpUse = 48, PumpCounter = 49 }
 
     public class Member
     {
@@ -237,7 +237,7 @@ namespace MSCCoop
                 now.Add(m);
             }
             foreach (var old in Members)
-                if (!now.Contains(old)) { core.Chat("* " + old.Name + " left"); core.players.Remove(old.Id); core.vehicles.OnMemberLeft(old.Id); core.items.OnMemberLeft(old.Id); core.playerEvents.OnMemberLeft(old.Id.m_SteamID); SteamNetworking.CloseP2PSessionWithUser(old.Id); }
+                if (!now.Contains(old)) { core.Chat("* " + old.Name + " left"); core.players.Remove(old.Id); core.vehicles.OnMemberLeft(old.Id); core.items.OnMemberLeft(old.Id); core.playerEvents.OnMemberLeft(old.Id.m_SteamID); core.fuel.OnMemberLeft(old.Id.m_SteamID); SteamNetworking.CloseP2PSessionWithUser(old.Id); }
             Members.Clear(); Members.AddRange(now);
             if (InLobby) Status = IsHost ? "Hosting" : "Connected";
         }
