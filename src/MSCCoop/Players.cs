@@ -45,7 +45,7 @@ namespace MSCCoop
         static readonly Vector3 PreviewSpot = new Vector3(0f, 1500f, 0f);
         public RenderTexture PreviewTexture { get; private set; }
         Camera previewCam;
-        public float PreviewYaw = 180f;
+        public float PreviewYaw = 0f; // turned by dragging the picture; 0 = facing the camera
 
         void UpdatePreview()
         {
@@ -72,7 +72,10 @@ namespace MSCCoop
             // far enough back that head to shoes fit with a margin
             previewCam.transform.position = PreviewSpot + new Vector3(0f, 1.0f, 4.6f);
             previewCam.transform.LookAt(PreviewSpot + new Vector3(0f, 0.9f, 0f));
-            var s = new RemotePlayer.Snap { t = Time.realtimeSinceStartup, pos = PreviewSpot, yaw = PreviewYaw, pitch = 0f, veh = -1 };
+            // face the camera, plus however far the picture was dragged
+            var toCam = previewCam.transform.position - PreviewSpot; toCam.y = 0f;
+            float facing = Quaternion.LookRotation(toCam).eulerAngles.y + PreviewYaw;
+            var s = new RemotePlayer.Snap { t = Time.realtimeSinceStartup, pos = PreviewSpot, yaw = facing, pitch = 0f, veh = -1 };
             s.gesture = TestGesture != 0 ? TestGesture : (byte)LocalGesture(); // shows your own gestures too
             preview.Add(s, Time.realtimeSinceStartup);
         }

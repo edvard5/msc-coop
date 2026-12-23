@@ -395,6 +395,8 @@ namespace MSCCoop
             var pr = GUILayoutUtility.GetRect(210, 300, GUILayout.Width(210), GUILayout.Height(300));
             GUI.Box(pr, "", sCard);
             if (players.PreviewTexture != null) GUI.DrawTexture(new Rect(pr.x + 4, pr.y + 4, pr.width - 8, pr.height - 8), players.PreviewTexture, ScaleMode.ScaleAndCrop);
+            var ev = Event.current; // drag the picture to turn around
+            if (ev.type == EventType.MouseDrag && pr.Contains(ev.mousePosition)) { players.PreviewYaw -= ev.delta.x * 1.2f; ev.Use(); }
             var ev = Event.current;
             GUILayout.Space(14);
             GUILayout.BeginVertical();
@@ -406,6 +408,7 @@ namespace MSCCoop
             if (GUILayout.Button("Randomize", sBtnAccent, GUILayout.Height(42))) Character.Randomize();
             if (GUILayout.Button("Default", sBtn, GUILayout.Height(42))) { a.Body = a.Shirt = a.Pants = a.Face = ""; Character.Save(); }
             GUILayout.EndHorizontal();
+            GUILayout.Label("Drag the picture to turn around.", sSmall);
             GUILayout.EndVertical();
             GUILayout.EndHorizontal();
             GUILayout.Space(8);
