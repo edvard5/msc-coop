@@ -91,7 +91,8 @@ namespace MSCCoop
 
             // the nearest free seat in reach
             var cam = core.PlayerCamera != null ? core.PlayerCamera.position : player.position + Vector3.up * 1.6f;
-            Ride best = null; int bestSeat = -1; float bestD = 2.2f;
+            var look = core.PlayerCamera != null ? core.PlayerCamera.forward : player.forward;
+            Ride best = null; int bestSeat = -1; float bestD = 20f; // the seat you look at (smallest angle), within reach
             for (int i = 0; i < 128; i++)
             {
                 var vt = core.vehicles.Get(i);
@@ -100,8 +101,10 @@ namespace MSCCoop
                 if (r == null) continue;
                 for (int s = 0; s < r.seats.Count; s++)
                 {
-                    float dd = (vt.TransformPoint(r.seats[s]) - cam).magnitude;
-                    if (dd < bestD && Free(i, s)) { bestD = dd; best = r; bestSeat = s; }
+                    var to = vt.TransformPoint(r.seats[s]) - cam;
+                    if (to.magnitude > 2.6f) continue;
+                    float ang = Vector3.Angle(look, to);
+                    if (ang < bestD && Free(i, s)) { bestD = ang; best = r; bestSeat = s; }
                 }
             }
             if (best == null) return;
@@ -137,24 +140,43 @@ namespace MSCCoop
         void StandUp(bool announce)
         {
             var player = core.PlayerRoot;
-            var r = myRide;
+            var r = myRide; int seatOf = mySeat;
             if (announce && r != null) Announce(false);
             myRide = null; mySeat = -1;
             if (player == null) return;
             player.parent = null;
-            if (r != null && r.veh != null)
-            {
-                // out on the side of the seat, on the ground
-                var seatW = r.veh.TransformPoint(r.seats.Count > 0 ? r.seats[0] : Vector3.zero);
-                var side = r.veh.InverseTransformPoint(seatW).x >= 0 ? r.veh.right : -r.veh.right;
-                var p = seatW + side * 1.6f + Vector3.up * 0.5f;
-                RaycastHit hit;
-                if (Physics.Raycast(p, Vector3.down, out hit, 6f)) p = hit.point + Vector3.up * 0.1f; else p -= Vector3.up * 1.2f;
-                player.position = p;
-            }
+            if (r != null && r.veh != null) player.position = ExitSpot(r, seatOf);
             var rot = player.rotation.eulerAngles; player.rotation = Quaternion.Euler(0f, rot.y, 0f);
             if (cc != null) cc.enabled = true;
-            if (motorComp != null) motorComp.enabled = true;
+            if (motorComp != null) { motorComp.enabled = true; motorComp.SendMessage("SetVelocity", Vector3.zero, SendMessageOptions.DontRequireReceiver); } // no fall speed carried over
+        }
+
+        // ground beside the seat (or around the vehicle), never the vehicle itself
+        Vector3 ExitSpot(Ride r, int seat)
+        {
+            var veh = r.veh;
+            var seatW = veh.TransformPoint(r.seats[Mathf.Clamp(seat, 0, r.seats.Count - 1)]);
+            float sx = veh.InverseTransformPoint(seatW).x;
+            var tries = new List<Vector3>();
+            var side = sx >= 0 ? veh.right : -veh.right;
+            tries.Add(seatW + side * 1.7f); tries.Add(seatW - side * 1.7f);
+            tries.Add(veh.position - veh.forward * 3.5f); tries.Add(veh.position + veh.forward * 3.5f);
+            foreach (var t in tries)
+            {
+                var from = new Vector3(t.x, Mathf.Max(t.y, veh.position.y) + 3f, t.z);
+                var hits = Physics.RaycastAll(from, Vector3.down, 12f);
+                float best = float.MaxValue; Vector3 ground = Vector3.zero;
+                foreach (var h in hits)
+                {
+                    if (h.collider == null || h.collider.isTrigger || h.collider.transform.IsChildOf(veh) || h.collider.transform.root.name == "PLAYER") continue;
+                    if (h.distance < best) { best = h.distance; ground = h.point; }
+                }
+                if (best < float.MaxValue) return ground + Vector3.up * 0.15f;
+            }
+            // nothing found close by: from high up
+            RaycastHit hit;
+            if (Physics.Raycast(veh.position + side * 2f + Vector3.up * 60f, Vector3.down, out hit, 120f)) return hit.point + Vector3.up * 0.15f;
+            return veh.position + side * 2f + Vector3.up * 1f;
         }
 
         void Announce(bool on)

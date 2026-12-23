@@ -307,6 +307,12 @@ namespace MSCCoop
                             var tn = a.GetType().Name;
                             // never save (it would overwrite the original), never load the original's place
                             if (tn.StartsWith("Save") || tn.StartsWith("ES2Save") || tn == "LoadTransform" || tn == "LoadVector3" && st.Name.ToLower().Contains("load")) { a.Enabled = false; off++; }
+                            // the game checks you own this model's key (PlayerKeyRuscko...): a spawned one starts for anyone
+                            foreach (var fi in a.GetType().GetFields())
+                            {
+                                var iv = fi.FieldType == typeof(FsmInt) ? fi.GetValue(a) as FsmInt : null;
+                                if (iv != null && iv.Name != null && iv.Name.StartsWith("PlayerKey")) { fi.SetValue(a, new FsmInt { Value = 1 }); off++; }
+                            }
                         }
                 }
                 catch { }
