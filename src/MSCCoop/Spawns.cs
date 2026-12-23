@@ -163,6 +163,7 @@ namespace MSCCoop
                 }
                 string id = ItemId(go);
                 int itemId = core.items.Register(go);
+                if (p.c.generic && itemId != 0) Ids.Set(go, itemId); // its bolts and mounts named from it, as in the other games
                 if (!core.net.InLobby) continue;
                 var w = core.net.Writer(Msg.Spawn);
                 w.Write(p.c.id); w.Write(id ?? ""); Players.W(w, go.transform.position);

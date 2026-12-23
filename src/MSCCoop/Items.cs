@@ -118,6 +118,7 @@ namespace MSCCoop
                 byId.Remove(had.id); byRb.Remove(rb); // a copy made here: take the id the maker's game gave it
             }
             int id = forcedId != 0 ? forcedId : Ids.Of(go);
+            if (forcedId != 0) Ids.Set(go, forcedId);
             Item old;
             if (byId.TryGetValue(id, out old) && old.rb != null && old.rb != rb) { if (forcedId == 0) return id; byRb.Remove(old.rb); }
             var it = new Item { id = id, rb = rb, tr = rb.transform, go = go, owner = forcedId != 0 && ownerId != 0 ? ownerId : core.net.Me.m_SteamID, naturalKinematic = rb.isKinematic };

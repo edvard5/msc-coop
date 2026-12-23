@@ -6,7 +6,7 @@
     <AssemblyName>MSCCoop-Launcher</AssemblyName>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <CoopVersion Condition="'$(CoopVersion)' == ''">0.15.8</CoopVersion>
+    <CoopVersion Condition="'$(CoopVersion)' == ''">0.15.9</CoopVersion>
     <Version>$(CoopVersion)</Version>
     <Nullable>disable</Nullable>
   </PropertyGroup>
