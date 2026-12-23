@@ -75,6 +75,8 @@ namespace MSCCoop
         }
 
         public int Count { get { return byId.Count; } }
+        public GameObject ObjectOf(int id) { Item it; return byId.TryGetValue(id, out it) ? it.go : null; }
+        public int IdOf(GameObject go) { if (go == null) return 0; var rb = go.GetComponent<Rigidbody>(); Item it; return rb != null && byRb.TryGetValue(rb, out it) ? it.id : 0; }
         public bool Holding { get { return held != null || (handEmpty != null && !handEmpty.Value); } }
 
         // ---------------- registry ----------------
@@ -249,6 +251,7 @@ namespace MSCCoop
                     var vel = it.rb.isKinematic ? (it.tr.position - it.lastSentPos) / SendInterval : it.rb.velocity;
                     it.lastSentPos = it.tr.position;
                     w.Write(it.id); Players.W(w, it.tr.position); WQ(w, it.tr.rotation); Players.W(w, vel); Players.W(w, it.rb.isKinematic ? Vector3.zero : it.rb.angularVelocity);
+                    w.Write(it == held); // in the hand: on the other screens it goes through things (placing stays easy)
                     statSent++;
                 }
                 core.net.SendAll(w, false);
@@ -396,6 +399,7 @@ namespace MSCCoop
             for (int k = 0; k < n; k++)
             {
                 int id = r.ReadInt32(); var pos = Players.R(r); var rot = RQ(r); var vel = Players.R(r); var ang = Players.R(r);
+                bool carried = r.ReadBoolean();
                 Item it;
                 statRecv++;
                 if (!byId.TryGetValue(id, out it) || it.rb == null)
@@ -412,6 +416,7 @@ namespace MSCCoop
                     it.wasInterp = it.rb.interpolation; it.rb.interpolation = RigidbodyInterpolation.Interpolate;
                     it.interp.Reset();
                 }
+                it.rb.detectCollisions = !carried; // carried by them: passes through; thrown or pushed: hits things
                 it.interp.Add(t, now, pos, rot, vel);
                 it.lastRecv = now; it.lastVel = vel; it.lastAng = ang;
             }
@@ -431,6 +436,7 @@ namespace MSCCoop
         {
             it.following = false;
             if (it.rb == null) return;
+            it.rb.detectCollisions = true;
             it.rb.interpolation = it.wasInterp;
             // back to normal physics: frozen only if the game itself keeps it frozen (bolted on), never because it happened
             // to be in a hand when the playback started

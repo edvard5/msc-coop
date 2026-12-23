@@ -26,6 +26,8 @@ namespace MSCCoop
             core = Core.I;
             core.net.On(Msg.PlayerPee, OnPee);
             core.net.On(Msg.PlayerDied, OnDied);
+            core.net.On(Msg.ChargerAttach, OnCharger);
+            core.net.On(Msg.PlayerHelmet, OnHelmet);
         }
 
         public void OnScene(bool inGame)
@@ -34,9 +36,17 @@ namespace MSCCoop
             foreach (var g in remoteFluid.Values) if (g != null) Destroy(g);
             remoteFluid.Clear();
             setupAt = inGame ? Time.realtimeSinceStartup + 6f : -1f;
+            charger = null; chargerReplay = false; helmetPivot = null; lastHelmet = false; helmetItem = null;
+            foreach (var g in remoteHelmet.Values) if (g != null) Destroy(g);
+            remoteHelmet.Clear();
         }
 
-        public void OnMemberLeft(ulong id) { GameObject g; if (remoteFluid.TryGetValue(id, out g)) { if (g != null) Destroy(g); remoteFluid.Remove(id); } }
+        public void OnMemberLeft(ulong id)
+        {
+            GameObject g;
+            if (remoteFluid.TryGetValue(id, out g)) { if (g != null) Destroy(g); remoteFluid.Remove(id); }
+            if (remoteHelmet.TryGetValue(id, out g)) { if (g != null) Destroy(g); remoteHelmet.Remove(id); }
+        }
 
         static string PathOf(Transform t) { var s = t.name; while (t.parent != null) { t = t.parent; s = t.name + "/" + s; } return s; }
 
@@ -56,6 +66,9 @@ namespace MSCCoop
                 }
             }
             else Log.Info("death: Systems/Death not found");
+            SetupCharger();
+            helmetPivot = Resources.FindObjectsOfTypeAll<Transform>().Where(t => t.name == "HelmetPivot" && t.root.name == "PLAYER").Select(t => t.gameObject).FirstOrDefault();
+            helmetItem = Resources.FindObjectsOfTypeAll<Transform>().Where(t => t.name == "helmet(itemx)" && t.gameObject.hideFlags == HideFlags.None).Select(t => t.gameObject).FirstOrDefault();
             localFluid = Resources.FindObjectsOfTypeAll<Transform>().Where(t => t.name == "Fluid" && t.parent != null && t.parent.name == "Piss" && t.root.name == "PLAYER").Select(t => t.gameObject).FirstOrDefault();
             if (localFluid == null) Log.Info("pee: no Fluid object found");
         }
@@ -74,6 +87,11 @@ namespace MSCCoop
             if (core == null || !core.InGame) return;
             if (respawnPending) { respawnPending = false; try { Respawn(); } catch (Exception e) { Log.Error("PlayerEvents.Respawn", e); } }
 
+            if (helmetPivot != null && core.net.InLobby)
+            {
+                bool on = helmetPivot.activeInHierarchy;
+                if (on != lastHelmet) { lastHelmet = on; var w = core.net.Writer(Msg.PlayerHelmet); w.Write(on); core.net.SendAll(w, true); }
+            }
             if (localFluid != null && core.net.InLobby)
             {
                 bool on = localFluid.activeInHierarchy;
@@ -124,6 +142,95 @@ namespace MSCCoop
         {
             r.ReadString();
             core.Toast(m.Name + " died and woke up at the graveyard.");
+        }
+
+        // ---------------- the battery charger's clamps ----------------
+        // Its logic looks for the battery in the hand of whoever places it, so on the other games it never finds one:
+        // they get told which battery and clamp it on themselves. Taking the clamps off happens by itself everywhere
+        // (the battery moves away from the charger).
+        PlayMakerFSM charger; bool chargerReplay;
+        void SetupCharger()
+        {
+            charger = Resources.FindObjectsOfTypeAll<PlayMakerFSM>().FirstOrDefault(f => f.gameObject.hideFlags == HideFlags.None && f.name == "TriggerCharger" && f.FsmName == "Assembly");
+            if (charger == null) return;
+            charger.Fsm.InitData();
+            FsmUtil.AddGlobalTransition(charger, FsmUtil.AddEvent(charger, "MSCCOOP_CHARGE"), "Init");
+            FsmUtil.Insert(charger, "Init", () =>
+            {
+                if (chargerReplay) { chargerReplay = false; return; }
+                if (!core.net.InLobby) return;
+                var bat = charger.FsmVariables.FindFsmGameObject("Battery");
+                int id = core.items.IdOf(bat != null ? bat.Value : null);
+                if (id == 0) return;
+                var w = core.net.Writer(Msg.ChargerAttach); w.Write(id); core.net.SendAll(w, true);
+            }, 0);
+        }
+
+        void OnCharger(Member m, BinaryReader r)
+        {
+            int id = r.ReadInt32();
+            if (charger == null || !core.InGame) return;
+            var go = core.items.ObjectOf(id);
+            if (go == null) { Log.Info(m.Name + " charges a battery this game doesn't have (" + id + ")"); return; }
+            var bat = charger.FsmVariables.FindFsmGameObject("Battery");
+            if (bat == null) return;
+            bat.Value = go;
+            chargerReplay = true;
+            if (!charger.enabled) charger.enabled = true;
+            FsmUtil.Fire(charger, "MSCCOOP_CHARGE");
+            Log.Info(m.Name + " put the charger on " + go.name);
+        }
+
+        // ---------------- helmet on the head ----------------
+        GameObject helmetPivot, helmetItem; bool lastHelmet;
+        readonly Dictionary<ulong, GameObject> remoteHelmet = new Dictionary<ulong, GameObject>();
+
+        void OnHelmet(Member m, BinaryReader r)
+        {
+            bool on = r.ReadBoolean();
+            if (!core.InGame) return;
+            GameObject h;
+            if (!remoteHelmet.TryGetValue(m.Id.m_SteamID, out h) || h == null)
+            {
+                if (!on) return;
+                var head = core.players.HeadOf(m.Id.m_SteamID);
+                if (head == null || helmetItem == null) return;
+                h = LookCopy(helmetItem);
+                if (h == null) return;
+                h.name = "MSCCoop_Helmet";
+                h.transform.parent = head;
+                // the head bone's axes differ from the item's: sit it upright on top of the head, facing the way he looks
+                var root = core.players.RootOf(m.Id.m_SteamID);
+                h.transform.position = head.position + (root != null ? root.up : Vector3.up) * 0.07f;
+                h.transform.rotation = root != null ? root.rotation : head.rotation;
+                remoteHelmet[m.Id.m_SteamID] = h;
+            }
+            h.SetActive(on);
+        }
+
+        // meshes and materials only: something to look at, with none of the original's logic
+        public static GameObject LookCopy(GameObject src)
+        {
+            var root = new GameObject("look");
+            var inv = src.transform.worldToLocalMatrix;
+            bool any = false;
+            foreach (var rr in src.GetComponentsInChildren<Renderer>(true))
+            {
+                Mesh mesh = null;
+                if (rr is MeshRenderer) { var mf = rr.GetComponent<MeshFilter>(); if (mf != null) mesh = mf.sharedMesh; }
+                else if (rr is SkinnedMeshRenderer) mesh = ((SkinnedMeshRenderer)rr).sharedMesh;
+                if (mesh == null) continue;
+                var part = new GameObject("p"); part.transform.parent = root.transform;
+                var mx = inv * rr.transform.localToWorldMatrix;
+                part.transform.localPosition = mx.MultiplyPoint(Vector3.zero);
+                part.transform.localRotation = Quaternion.LookRotation(mx.GetColumn(2), mx.GetColumn(1));
+                part.transform.localScale = new Vector3(mx.GetColumn(0).magnitude, mx.GetColumn(1).magnitude, mx.GetColumn(2).magnitude);
+                part.AddComponent<MeshFilter>().sharedMesh = mesh;
+                part.AddComponent<MeshRenderer>().sharedMaterials = rr.sharedMaterials;
+                any = true;
+            }
+            if (!any) { Destroy(root); return null; }
+            return root;
         }
 
         // ---------------- peeing ----------------

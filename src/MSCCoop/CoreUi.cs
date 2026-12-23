@@ -485,17 +485,25 @@ namespace MSCCoop
             var all = spawner.Catalog();
             var q = spawnSearch.Trim().ToLower();
             var list = q == "" ? all : all.Where(kv => kv.Key.ToLower().Contains(q)).ToList();
-            spawnScroll = GUILayout.BeginScrollView(spawnScroll, GUILayout.Height(height - 150f));
-            for (int i = 0; i < list.Count; i += 3)
-            {
-                GUILayout.BeginHorizontal();
-                for (int k = i; k < i + 3; k++)
+            // picture tiles; only the visible rows ask for their pictures
+            const int cols = 4; const float tile = 128f, gap = 6f, rowH = tile + 26f;
+            float viewH = height - 150f;
+            spawnScroll = GUILayout.BeginScrollView(spawnScroll, GUILayout.Height(viewH));
+            int rows = (list.Count + cols - 1) / cols;
+            var area = GUILayoutUtility.GetRect(cols * (tile + gap), rows * (rowH + gap));
+            int first = Mathf.Max(0, (int)(spawnScroll.y / (rowH + gap)) - 1), last = Mathf.Min(rows - 1, (int)((spawnScroll.y + viewH) / (rowH + gap)) + 1);
+            for (int row = first; row <= last; row++)
+                for (int c = 0; c < cols; c++)
                 {
-                    if (k < list.Count) { if (GUILayout.Button(list[k].Key, sBtn, GUILayout.Height(34), GUILayout.Width(176))) spawner.Spawn(list[k].Value); }
-                    else GUILayout.Space(180);
+                    int k = row * cols + c; if (k >= list.Count) break;
+                    var r = new Rect(area.x + c * (tile + gap), area.y + row * (rowH + gap), tile, rowH);
+                    if (GUI.Button(r, "", sBtn)) spawner.Spawn(list[k].Value);
+                    var pic = spawner.Thumb(list[k].Value);
+                    var pr = new Rect(r.x + 8, r.y + 6, tile - 16, tile - 16);
+                    if (pic != null) GUI.DrawTexture(pr, pic, ScaleMode.ScaleToFit);
+                    else GUI.Label(pr, "...", sMuted);
+                    GUI.Label(new Rect(r.x + 4, r.yMax - 26, tile - 8, 22), list[k].Key, sSmall);
                 }
-                GUILayout.EndHorizontal();
-            }
             GUILayout.EndScrollView();
             GUILayout.Label(list.Count + " of " + all.Count + " items", sSmall);
         }

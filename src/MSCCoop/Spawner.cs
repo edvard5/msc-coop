@@ -27,7 +27,12 @@ namespace MSCCoop
             core.net.On(Msg.DevSpawn, OnDevSpawn);
         }
 
-        public void OnScene(bool inGame) { catalog = null; byKey = null; }
+        public void OnScene(bool inGame)
+        {
+            catalog = null; byKey = null;
+            foreach (var t in thumbs.Values) if (t != null) Destroy(t);
+            thumbs.Clear(); thumbQueue.Clear(); thumbQueued.Clear();
+        }
         public void OnLeft() { Allowed = false; }
 
         public void SetAllowed(bool on)
@@ -44,9 +49,11 @@ namespace MSCCoop
             var w = core.net.Writer(Msg.SpawnerAllowed); w.Write(true); core.net.SendTo(to, w, true);
         }
 
-        static string BaseName(string n)
+        // parts keep their numbers (main bearing1, 2 and 3 go in different places); consumables don't (beer12 is a beer)
+        static string BaseName(GameObject g)
         {
-            n = n.Replace("(Clone)", "").Replace("(itemx)", "").Replace("(xxxxx)", "");
+            var n = g.name.Replace("(Clone)", "").Replace("(itemx)", "").Replace("(xxxxx)", "").Trim();
+            if (g.tag == "PART") return n;
             return Regex.Replace(n, @"[\s_]*\d+$", "").Trim();
         }
 
@@ -63,7 +70,7 @@ namespace MSCCoop
                 if (root.name == "PLAYER" || core.vehicles.IsVehicleRoot(root) || g.name.StartsWith("MSCCoop")) continue;
                 bool item = g.name.Contains("(itemx)") || g.tag == "ITEM" || (g.tag == "PART" && g.layer == parts);
                 if (!item) continue;
-                var name = BaseName(g.name);
+                var name = BaseName(g);
                 if (name.Length == 0 || seen.ContainsKey(name.ToLower())) continue;
                 var e = new Entry { name = name, key = name.ToLower(), tmpl = g };
                 seen[e.key] = e; catalog.Add(e); byKey[e.key] = e;
@@ -92,6 +99,90 @@ namespace MSCCoop
                 core.net.SendAll(w, true);
             }
             Log.Info("spawned " + e.name + " (" + gameId + ")");
+        }
+
+        // ---------------- pictures ----------------
+        // A look-only copy (meshes and materials, nothing that runs) is put far below the world and photographed by a
+        // camera that sees only it. A few per frame, while the Spawner tab is open.
+        readonly Dictionary<string, Texture2D> thumbs = new Dictionary<string, Texture2D>();
+        readonly Queue<string> thumbQueue = new Queue<string>();
+        readonly HashSet<string> thumbQueued = new HashSet<string>();
+        Camera thumbCam; Light thumbLight; RenderTexture thumbRt;
+        const int ThumbLayer = 31, ThumbSize = 112;
+        static readonly Vector3 ThumbSpot = new Vector3(0f, -900f, 0f);
+
+        public Texture2D Thumb(string key)
+        {
+            Texture2D t;
+            if (thumbs.TryGetValue(key, out t)) return t;
+            if (thumbQueued.Add(key)) thumbQueue.Enqueue(key);
+            return null;
+        }
+
+        void Update()
+        {
+            if (thumbQueue.Count == 0 || catalog == null) return;
+            for (int n = 0; n < 3 && thumbQueue.Count > 0; n++)
+            {
+                var key = thumbQueue.Dequeue();
+                Entry e;
+                if (!byKey.TryGetValue(key, out e) || e.tmpl == null) { thumbs[key] = null; continue; }
+                try { thumbs[key] = Render(e.tmpl); } catch (Exception ex) { thumbs[key] = null; Log.Info("thumb " + key + ": " + ex.Message); }
+            }
+        }
+
+        Texture2D Render(GameObject tmpl)
+        {
+            if (thumbCam == null)
+            {
+                var cg = new GameObject("MSCCoop_ThumbCam"); DontDestroyOnLoad(cg);
+                thumbCam = cg.AddComponent<Camera>(); thumbCam.enabled = false;
+                thumbCam.clearFlags = CameraClearFlags.SolidColor; thumbCam.backgroundColor = new Color(0.16f, 0.165f, 0.19f, 1f);
+                thumbCam.cullingMask = 1 << ThumbLayer; thumbCam.fieldOfView = 30f; thumbCam.nearClipPlane = 0.01f; thumbCam.farClipPlane = 50f;
+                var lg = new GameObject("MSCCoop_ThumbLight"); DontDestroyOnLoad(lg);
+                thumbLight = lg.AddComponent<Light>(); thumbLight.type = LightType.Directional; thumbLight.intensity = 1.1f; thumbLight.cullingMask = 1 << ThumbLayer;
+                thumbLight.transform.rotation = Quaternion.Euler(40f, -30f, 0f);
+                thumbRt = new RenderTexture(ThumbSize, ThumbSize, 16);
+            }
+            var root = new GameObject("MSCCoop_ThumbModel");
+            root.transform.position = ThumbSpot;
+            bool any = false; var bounds = new Bounds(ThumbSpot, Vector3.zero);
+            var inv = tmpl.transform.worldToLocalMatrix;
+            foreach (var r in tmpl.GetComponentsInChildren<Renderer>(true))
+            {
+                Mesh mesh = null;
+                if (r is MeshRenderer) { var mf = r.GetComponent<MeshFilter>(); if (mf != null) mesh = mf.sharedMesh; }
+                else if (r is SkinnedMeshRenderer) mesh = ((SkinnedMeshRenderer)r).sharedMesh;
+                if (mesh == null || !r.enabled && r.gameObject == tmpl) continue;
+                var part = new GameObject("p"); part.layer = ThumbLayer;
+                part.transform.parent = root.transform;
+                // where it sits relative to the item
+                var m = inv * r.transform.localToWorldMatrix;
+                part.transform.localPosition = m.MultiplyPoint(Vector3.zero);
+                part.transform.localRotation = Quaternion.LookRotation(m.GetColumn(2), m.GetColumn(1));
+                part.transform.localScale = new Vector3(m.GetColumn(0).magnitude, m.GetColumn(1).magnitude, m.GetColumn(2).magnitude);
+                part.AddComponent<MeshFilter>().sharedMesh = mesh;
+                part.AddComponent<MeshRenderer>().sharedMaterials = r.sharedMaterials;
+                var b = part.GetComponent<MeshRenderer>().bounds;
+                if (!any) { bounds = b; any = true; } else bounds.Encapsulate(b);
+            }
+            Texture2D tex = null;
+            if (any)
+            {
+                float size = Mathf.Max(0.05f, bounds.extents.magnitude);
+                var dir = new Vector3(-0.6f, 0.5f, -1f).normalized;
+                thumbCam.transform.position = bounds.center - dir * (size / Mathf.Tan(15f * Mathf.Deg2Rad)) * 1.05f;
+                thumbCam.transform.LookAt(bounds.center);
+                var prevRt = RenderTexture.active;
+                thumbCam.targetTexture = thumbRt;
+                thumbCam.Render();
+                RenderTexture.active = thumbRt;
+                tex = new Texture2D(ThumbSize, ThumbSize, TextureFormat.RGB24, false);
+                tex.ReadPixels(new Rect(0, 0, ThumbSize, ThumbSize), 0, 0); tex.Apply();
+                RenderTexture.active = prevRt;
+            }
+            DestroyImmediate(root);
+            return tex;
         }
 
         GameObject Make(Entry e, Vector3 pos, Quaternion rot, string gameId)
