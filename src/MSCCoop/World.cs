@@ -111,6 +111,8 @@ namespace MSCCoop
             lastClock = clock;
         }
 
+        float lastJump = -100f;
+
         void OnState(Member m, BinaryReader r)
         {
             if (!core.InGame || !m.IsHost || !Find()) return;
@@ -123,18 +125,23 @@ namespace MSCCoop
                 int mine = (day != null ? day.Value : 0) * 24 * 60 + hour.Value * 60 + (int)minutes.Value;
                 int theirs = d * 24 * 60 + h * 60 + (int)min;
                 int diff = Math.Abs(mine - theirs);
-                if (diff > 30)
+                // (the game's clock: even hours and minutes up to 120, so 16:115 is 17:55; compared as total minutes)
+                if (diff > 30 && Time.realtimeSinceStartup - lastJump > 60f)
                 {
-                    // a big jump (the host slept): let the sun FSM re-read the clock, as it does after sleeping
+                    // a big jump (the host slept): let the sun FSM re-read the clock, as it does after sleeping. Once a
+                    // minute at most: the game puts the clock its own way after it, which must not start a loop of jumps
                     if (day != null) day.Value = d;
                     hour.Value = h; minutes.Value = min;
-                    sun.SendEvent("WAKEUP"); syncing = true;
+                    sun.SendEvent("WAKEUP"); syncing = true; lastJump = Time.realtimeSinceStartup;
                     Log.Info("time jumped to the host's: day " + d + " " + h + ":" + ((int)min).ToString("00"));
                 }
-                else if (diff > 1 && hour.Value == h)
-                    minutes.Value = min; // small drift: nudge the minutes only, our own clock keeps running
                 else if (diff > 1)
-                    Log.Info("time differs from host by " + diff + " min across the hour; waiting for it to settle");
+                {
+                    // drift, or what's left after a jump: the host's clock as it is, no wake-up (no stutter)
+                    if (day != null && day.Value != d) day.Value = d;
+                    hour.Value = h; minutes.Value = min;
+                    syncing = true; // not our own sleep
+                }
                 // weather: same cloud and type, then the clouds' position and drift
                 if (cid != lastCloud || type != lastType || cloudId.Value != cid || weatherType.Value != type)
                 {

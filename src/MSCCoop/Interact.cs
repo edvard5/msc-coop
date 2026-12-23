@@ -26,6 +26,7 @@ namespace MSCCoop
         readonly Dictionary<PlayMakerFSM, HashSet<string>> targetsOf = new Dictionary<PlayMakerFSM, HashSet<string>>(); // what this game replays
         readonly HashSet<PlayMakerFSM> nearOnly = new HashSet<PlayMakerFSM>(); // replayed only for players close by (sauna steam)
         float lastInput = -100f;
+        public bool PlayerActedRecently { get { return Time.realtimeSinceStartup - lastInput < 1.5f; } } // a press that isn't walking
         readonly HashSet<PlayMakerFSM> keyLikeFsms = new HashSet<PlayMakerFSM>();
         readonly HashSet<string> timerStates = new HashSet<string>();
         readonly Dictionary<string, float> lastSent = new Dictionary<string, float>();

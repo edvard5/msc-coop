@@ -146,10 +146,16 @@ namespace MSCCoop
         {
             if (replaying.Remove(fsm) || !core.net.InLobby) return;
             var part = fsm.FsmVariables.FindFsmGameObject("Part");
+            string slot = "Part";
+            // some mounts keep what they take under another name (the engine mounts): the one holding a known item
+            if (part == null || part.Value == null)
+                foreach (var gv in fsm.FsmVariables.GameObjectVariables)
+                    if (gv.Value != null && gv.Value != fsm.gameObject && core.items.IdOf(gv.Value) != 0) { part = gv; slot = gv.Name; break; }
             int partId = part != null && part.Value != null ? Ids.Of(part.Value) : 0;
-            // no part: the game connects this by itself (wiring harness ends when the dash goes in), in every game alike
-            if (partId == 0 && fsm.transform.name.StartsWith("Harness")) return;
-            var w = core.net.Writer(Msg.PartAssemble); w.Write(id); w.Write(partId); core.net.SendAll(w, true);
+            // no part: the game connects this by itself (wiring harness ends when the dash goes in), in every game alike;
+            // only a player's own click is sent
+            if (partId == 0 && (fsm.transform.name.StartsWith("Harness") || !core.interact.PlayerActedRecently)) return;
+            var w = core.net.Writer(Msg.PartAssemble); w.Write(id); w.Write(partId); w.Write(slot); core.net.SendAll(w, true);
             Log.Info("attached " + (part != null && part.Value != null ? part.Value.name : "?") + " -> " + fsm.transform.name);
         }
 
@@ -182,12 +188,12 @@ namespace MSCCoop
         // ---------------- network -> local ----------------
         void OnAssemble(Member m, BinaryReader r)
         {
-            int id = r.ReadInt32(), partId = r.ReadInt32();
+            int id = r.ReadInt32(), partId = r.ReadInt32(); string slot = r.ReadString();
             PlayMakerFSM fsm;
             if ((!assemblers.TryGetValue(id, out fsm) || fsm == null) && (!Rekey() || !assemblers.TryGetValue(id, out fsm) || fsm == null)) { Log.Info("attach from " + m.Name + ": unknown mount point " + id); return; }
             GameObject part = partId != 0 ? Ids.Find(partId) : null;
             if (partId != 0 && part == null) { Log.Info("attach from " + m.Name + ": unknown part " + partId + " for " + fsm.transform.name); return; }
-            var partVar = fsm.FsmVariables.FindFsmGameObject("Part");
+            var partVar = fsm.FsmVariables.FindFsmGameObject(slot);
             if (part != null && partVar != null)
             {
                 core.items.Release(part); // stop playing back its movement: the FSM takes it from here
